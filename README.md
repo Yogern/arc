@@ -68,6 +68,7 @@ ARC_TEST_DATABASE_URL="postgresql+psycopg://arc:пароль@localhost:5432/arc_
 - [docs/operations.md](docs/operations.md) — ежедневная работа: каталог, роли, резервные копии, аудит, задачи, настройки.
 - [docs/security.md](docs/security.md) — модель безопасности, приватность, ограничения.
 - [docs/api.md](docs/api.md) — API устройств и обратные вызовы CI.
+- [docs/releases.md](docs/releases.md) — сборка версий, архивы, папки на Google Drive.
 
 ## Структура проекта
 
@@ -80,14 +81,25 @@ arcverify/           проверка подписи Authenticode (PE)
 alembic/             миграции БД
 tests/               тесты (pytest)
 scripts/build_icons.py   сборка SVG-спрайта иконок
+scripts/package_release.py   сборка релизных архивов (tar.xz, максимальное сжатие)
+dist/                собранные версии (в git не хранятся)
 ```
+
+## Релизы
+
+Каждая версия собирается в `dist/v<версия>/` и сохраняется в свою папку `ARC/v<версия>/`
+на Google Drive. В папке версии лежат `arc-v<версия>-full.tar.xz` (весь проект),
+`arc-v<версия>-server.tar.xz` (серверная часть), `arc-v<версия>-client.tar.xz`
+(Windows-клиент, когда он появится), `SHA256SUMS.txt` и `RELEASE.txt`.
+Архивы — `tar + xz` с максимальным сжатием. Сборка: `python scripts/package_release.py`.
 
 ## Что проверено, а что нет
 
 Проверено автоматически и вручную в среде разработки:
 
-- 99 тестов на SQLite и на PostgreSQL 16.2 (регистрация, вход, MFA, роли, каталог, загрузки,
-  устройства, назначения, резервные копии, worker, аудит, настройки, ошибки, миграции);
+- 105 тестов на SQLite и на PostgreSQL 16.2 (регистрация, вход, MFA, роли, каталог, загрузки,
+  устройства, назначения, резервные копии, worker, аудит, настройки, ошибки, миграции,
+  сборка релизных архивов);
 - миграции `upgrade head` → `alembic check` → `downgrade base` → `upgrade head` на обеих СУБД;
 - `ruff check` и `ruff format --check`;
 - реальный запуск `uvicorn` + `arc.worker`: вход, загрузка пакета, публикация, скачивание
