@@ -19,8 +19,12 @@
 | `arc-v<версия>-full.tar.xz` | весь проект: сервер, документация, тесты, миграции |
 | `arc-v<версия>-server.tar.xz` | серверная часть: всё для запуска, без `tests/` и `client/` |
 | `arc-v<версия>-client.tar.xz` | клиентская часть: Windows-клиент из `client/` |
+| `arc-v<версия>-builder.tar.xz` | сборщик: отдельный сервер сборки из `builder/` (см. [builder.md](builder.md)) |
 | `arc-v<версия>-wispbyte.zip` | серверная часть в ZIP без общей папки — для загрузки через файловый менеджер панели (см. [wispbyte.md](wispbyte.md)) |
+| `arc-v<версия>-builder-wispbyte.zip` | сборщик в ZIP без общей папки: `start.py` и `arcbuilder/` лежат в корне архива |
 | `arc-client.exe` | собранный клиент для Windows (x86_64), если сборка передана через `--exe` |
+| `arc-client.json` | файл настроек клиента (адрес сервера), кладётся рядом с `arc-client.exe` |
+| `arc-client-README.txt` | краткая инструкция пользователя клиента |
 | `SHA256SUMS.txt` | контрольные суммы архивов (формат `sha256sum -c`) |
 | `RELEASE.txt` | версия, дата, коммит, состав, как распаковать |
 
@@ -33,8 +37,9 @@
 ## Сборка
 
 ```bash
-python scripts/package_release.py                  # full + server (+ client, если он есть)
+python scripts/package_release.py                  # full + server + client + builder
 python scripts/package_release.py --parts full     # только полный архив
+python scripts/package_release.py --parts builder  # только сборщик и ZIP для панели
 python scripts/package_release.py --out /tmp/out   # другая папка для сборки
 python scripts/package_release.py --exe /path/arc-client.exe  # добавить сборку Windows-клиента
 ```
@@ -71,6 +76,18 @@ ARC/
     arc-client.exe
     SHA256SUMS.txt
     RELEASE.txt
+  v0.3.0/
+    arc-v0.3.0-full.tar.xz
+    arc-v0.3.0-server.tar.xz
+    arc-v0.3.0-client.tar.xz
+    arc-v0.3.0-builder.tar.xz
+    arc-v0.3.0-wispbyte.zip
+    arc-v0.3.0-builder-wispbyte.zip
+    arc-client.exe
+    arc-client.json
+    arc-client-README.txt
+    SHA256SUMS.txt
+    RELEASE.txt
 ```
 
 Прошлые версии не удаляют и не перезаписывают.
@@ -99,6 +116,24 @@ Get-FileHash arc-v0.1.0-full.tar.xz -Algorithm SHA256
 Сумма должна совпасть со строкой в `SHA256SUMS.txt`.
 
 ## История версий
+
+### v0.3.0
+
+- Отдельный сервер сборки `builder/` (только стандартная библиотека Python, около 23 МБ ОЗУ):
+  подписанное задание от ARC, скачивание исходников со сверкой SHA-256, рецепты `arc-build.json`
+  (`auto`, `file`, `zip`, `script`), проверка пакета, отправка результата в карантин. Для
+  панели хостинга — `arc-v0.3.0-builder-wispbyte.zip`. Настройка: [builder.md](builder.md).
+- Windows-клиент по умолчанию подключается к `https://fog.wisp.uno`. Адрес можно задать файлом
+  `arc-client.json` рядом с программой, параметром `--server` или в настройках пользователя;
+  команда `status` показывает источник адреса. Рядом с `arc-client.exe` в релизе лежат
+  `arc-client.json` и `arc-client-README.txt`. Подробности: [client.md](client.md).
+- Зависимости сервера закреплены на версиях с готовыми сборками для Python 3.11–3.14: на
+  хостинге `pip` больше не компилирует пакеты и не заполняет диск.
+- Сборка без ответа сборщика сама переходит в «неудачно» через `CI_BUILD_TIMEOUT_HOURS`
+  (по умолчанию 6 часов); токен обратного вызова действует 6 часов. Настройка `CI_CALLBACK_SECRET`
+  больше не нужна.
+- `deploy/wispbyte/start.py` при старте проверяет версию Python, зависимости и свободное место
+  на диске и объясняет причину отказа.
 
 ### v0.2.0
 
