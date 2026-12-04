@@ -4,6 +4,9 @@ name: transport
 # к crates.io и без возможности скачивать артефакты. Не входит в итоговый репозиторий.
 
 on:
+  push:
+    paths:
+      - '_transport/run'
   workflow_dispatch:
     inputs:
       job:
