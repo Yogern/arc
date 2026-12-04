@@ -65,6 +65,22 @@
     {% endif %}
   </section>
 
+  {% if auth.can_write %}
+    <section class="section panel glass">
+      <h2>{{ icon('rocket') }}Выпустить обновление</h2>
+      <p class="muted">Одно действие: выберите файл и укажите версию. Обновление публикуется сразу, без карантина и ожидания проверок, и становится доступно клиентам.</p>
+      <form class="form" method="post" action="/admin/apps/{{ app.id }}/quick-release" enctype="multipart/form-data" data-once>
+        {{ csrf_input(auth) }}
+        <div class="form-row">
+          <div class="field"><label for="quick-version">Номер версии</label><input id="quick-version" type="text" name="version" required maxlength="60" value="{{ next_version }}" placeholder="1.2.0"></div>
+          <div class="field"><label for="quick-file">Файл</label><input id="quick-file" type="file" name="file" required></div>
+        </div>
+        <div class="field"><label for="quick-changelog">Что нового (необязательно)</label><textarea id="quick-changelog" name="changelog" maxlength="5000" rows="2"></textarea></div>
+        <div class="row"><button class="btn btn-primary" type="submit">{{ icon('rocket') }}<span class="btn-label">Опубликовать обновление</span></button></div>
+      </form>
+    </section>
+  {% endif %}
+
   <section class="section panel glass">
     <div class="panel-header">
       <h2>{{ icon('layers') }}Версии</h2>

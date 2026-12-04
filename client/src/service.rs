@@ -1,4 +1,5 @@
-//! Фоновая работа: сеть, загрузки и heartbeat — вне потока интерфейса.
+//! Фоновая работа: запросы к серверу, загрузка и отправка файлов, отметки
+//! активности. Интерфейс не блокируется: результаты приходят событиями.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,14 +10,24 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
-use crate::api::{Api, ApiError, DownloadError, DownloadOutcome};
+use crate::api::{Api, ApiError, DownloadError, DownloadOutcome, UploadError};
 use crate::installer::{self, InstallOutcome};
 use crate::model::{
-    CatalogItem, FileInfo, HeartbeatResponse, InstallStatus, PrivacyInfo, RegisterRequest,
-    RegisterResponse,
+    CatalogItem, ClientLatest, FileInfo, HeartbeatResponse, InstallStatus, PrivacyInfo,
+    RegisterRequest, RegisterResponse, SharedFile,
 };
 
-/// Задача для фонового потока.
+/// Что именно выбирает пользователь в системном диалоге.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickMode {
+    /// Существующий файл для отправки.
+    Open,
+    /// Место для сохранения файла.
+    Save,
+    /// Папка для загрузок.
+    Folder,
+}
+
 #[derive(Debug, Clone)]
 pub enum Task {
     Privacy {
@@ -31,6 +42,18 @@ pub enum Task {
         token: String,
     },
     Catalog {
+        base_url: String,
+    },
+    Files {
+        base_url: String,
+        token: Option<String>,
+    },
+    DeleteFile {
+        base_url: String,
+        token: String,
+        file_id: String,
+    },
+    ClientLatest {
         base_url: String,
     },
     Report {
@@ -52,13 +75,22 @@ pub enum Task {
     },
 }
 
-/// Событие для интерфейса.
 #[derive(Debug)]
 pub enum Event {
     Privacy(Result<PrivacyInfo, ApiError>),
     Registered(Result<RegisterResponse, ApiError>),
     Assignments(Result<Vec<CatalogItem>, ApiError>),
     Catalog(Result<Vec<CatalogItem>, ApiError>),
+    Files(Result<Vec<SharedFile>, ApiError>),
+    FileDeleted {
+        file_id: String,
+        result: Result<(), ApiError>,
+    },
+    ClientLatest(Result<ClientLatest, ApiError>),
+    PathPicked {
+        mode: PickMode,
+        path: Option<PathBuf>,
+    },
     Reported {
         version_id: String,
         status: InstallStatus,
@@ -83,6 +115,34 @@ pub enum Event {
         version_id: String,
         result: Result<DownloadOutcome, DownloadError>,
     },
+    FileDownloadProgress {
+        file_id: String,
+        downloaded: u64,
+        total: u64,
+        speed: f64,
+    },
+    FileDownloadDone {
+        file_id: String,
+        result: Result<DownloadOutcome, DownloadError>,
+    },
+    UploadProgress {
+        file_id: String,
+        uploaded: u64,
+        total: u64,
+        speed: f64,
+    },
+    UploadDone {
+        file_id: String,
+        result: Result<SharedFile, UploadError>,
+    },
+    UpdateProgress {
+        downloaded: u64,
+        total: u64,
+        speed: f64,
+    },
+    UpdateDone {
+        result: Result<PathBuf, String>,
+    },
 }
 
 struct HeartbeatState {
@@ -99,13 +159,28 @@ struct HeartbeatShared {
     changed: Condvar,
 }
 
-/// Очередь задач, фоновые потоки и канал событий.
 pub struct Service {
     tasks: Sender<Task>,
     events: Receiver<Event>,
     event_tx: Sender<Event>,
     ctx: egui::Context,
     heartbeat: Arc<HeartbeatShared>,
+}
+
+/// Что именно скачивается: от этого зависит, какие события уйдут в интерфейс.
+#[derive(Debug, Clone)]
+enum Key {
+    Version(String),
+    Shared(String),
+    Update,
+}
+
+#[derive(Debug, Clone)]
+enum Target {
+    /// Папка: файл сохраняется под своим именем.
+    Dir(PathBuf),
+    /// Точный путь («Сохранить как…», обновление клиента).
+    Exact(PathBuf),
 }
 
 impl Service {
@@ -123,7 +198,6 @@ impl Service {
             }),
             changed: Condvar::new(),
         });
-
         let task_rx = Arc::new(Mutex::new(task_rx));
         for index in 0..2 {
             let rx = Arc::clone(&task_rx);
@@ -133,14 +207,12 @@ impl Service {
                 .name(format!("arc-worker-{index}"))
                 .spawn(move || worker_loop(rx, tx, ctx));
         }
-
         let heartbeat = Arc::clone(&shared);
         let tx = event_tx.clone();
         let beat_ctx = ctx.clone();
         let _ = thread::Builder::new()
             .name("arc-heartbeat".to_owned())
             .spawn(move || heartbeat_loop(heartbeat, tx, beat_ctx));
-
         Self {
             tasks,
             events,
@@ -150,7 +222,6 @@ impl Service {
         }
     }
 
-    /// Контекст интерфейса: фоновые потоки запрашивают перерисовку.
     pub fn context(&self) -> egui::Context {
         self.ctx.clone()
     }
@@ -159,12 +230,11 @@ impl Service {
         let _ = self.tasks.send(task);
     }
 
-    /// Забирает накопившиеся события (не блокируя поток интерфейса).
     pub fn try_recv(&self) -> Option<Event> {
         self.events.try_recv().ok()
     }
 
-    /// Запускает загрузку файла в отдельном потоке. Возвращает флаг отмены.
+    /// Скачивание версии приложения в папку загрузок.
     pub fn start_download(
         &self,
         base_url: String,
@@ -172,6 +242,78 @@ impl Service {
         version_id: String,
         file: FileInfo,
         dest_dir: PathBuf,
+        config_dir: PathBuf,
+    ) -> Arc<AtomicBool> {
+        self.spawn_download(
+            base_url,
+            token,
+            Key::Version(version_id),
+            file,
+            Target::Dir(dest_dir),
+            config_dir,
+        )
+    }
+
+    /// Скачивание общего файла в папку загрузок.
+    pub fn start_file_download(
+        &self,
+        base_url: String,
+        token: Option<String>,
+        file: SharedFile,
+        dest_dir: PathBuf,
+        config_dir: PathBuf,
+    ) -> Arc<AtomicBool> {
+        let key = Key::Shared(file.id.clone());
+        self.spawn_download(
+            base_url,
+            token,
+            key,
+            file.file_info(),
+            Target::Dir(dest_dir),
+            config_dir,
+        )
+    }
+
+    /// Скачивание по пути, выбранному пользователем («Сохранить как…»).
+    /// Такой файл не считается созданным клиентом и не удаляется при чистом выходе.
+    pub fn start_save_as(
+        &self,
+        base_url: String,
+        token: Option<String>,
+        file: FileInfo,
+        path: PathBuf,
+    ) -> Arc<AtomicBool> {
+        self.spawn_download(
+            base_url,
+            token,
+            Key::Shared(path.to_string_lossy().into_owned()),
+            file,
+            Target::Exact(path),
+            PathBuf::new(),
+        )
+    }
+
+    /// Скачивание новой версии клиента рядом с программой.
+    pub fn start_update(&self, base_url: String, file: FileInfo) -> Arc<AtomicBool> {
+        let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("arc-client.exe"));
+        self.spawn_download(
+            base_url,
+            None,
+            Key::Update,
+            file,
+            Target::Exact(crate::update::staging_path(&exe)),
+            PathBuf::new(),
+        )
+    }
+
+    fn spawn_download(
+        &self,
+        base_url: String,
+        token: Option<String>,
+        key: Key,
+        file: FileInfo,
+        target: Target,
+        config_dir: PathBuf,
     ) -> Arc<AtomicBool> {
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&cancel);
@@ -180,7 +322,9 @@ impl Service {
         let spawned = thread::Builder::new()
             .name("arc-download".to_owned())
             .spawn(move || {
-                download_job(base_url, token, version_id, file, dest_dir, flag, tx, ctx)
+                download_job(
+                    base_url, token, key, file, target, config_dir, flag, tx, ctx,
+                )
             });
         if spawned.is_err() {
             cancel.store(true, Ordering::Relaxed);
@@ -188,7 +332,49 @@ impl Service {
         cancel
     }
 
-    /// Настраивает heartbeat: адрес, токен, интервал и разрешение пользователя.
+    /// Отправка файла на сервер. `file_id` — ключ для событий интерфейса.
+    pub fn start_upload(
+        &self,
+        base_url: String,
+        token: String,
+        file_id: String,
+        path: PathBuf,
+        title: String,
+        public: bool,
+    ) -> Arc<AtomicBool> {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancel);
+        let tx = self.event_tx.clone();
+        let ctx = self.ctx.clone();
+        let spawned = thread::Builder::new()
+            .name("arc-upload".to_owned())
+            .spawn(move || {
+                upload_job(base_url, token, file_id, path, title, public, flag, tx, ctx)
+            });
+        if spawned.is_err() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        cancel
+    }
+
+    /// Системный диалог выбора в отдельном потоке: окно клиента не замирает.
+    pub fn pick_path(&self, mode: PickMode, suggested: String) {
+        let tx = self.event_tx.clone();
+        let ctx = self.ctx.clone();
+        let _ = thread::Builder::new()
+            .name("arc-dialog".to_owned())
+            .spawn(move || {
+                let path = match mode {
+                    PickMode::Save => {
+                        crate::dialogs::pick_save_path("Сохранить файл как", &suggested)
+                    }
+                    PickMode::Open => crate::dialogs::pick_file("Выберите файл для отправки"),
+                    PickMode::Folder => crate::dialogs::pick_folder("Выберите папку для загрузок"),
+                };
+                emit(&tx, &ctx, Event::PathPicked { mode, path });
+            });
+    }
+
     pub fn set_heartbeat(&self, base_url: &str, token: &str, interval: u64, enabled: bool) {
         let mut state = self.heartbeat.state.lock().unwrap();
         state.base_url = base_url.to_owned();
@@ -199,7 +385,6 @@ impl Service {
         self.heartbeat.changed.notify_all();
     }
 
-    /// Полностью останавливает heartbeat (выход из аккаунта, отзыв регистрации).
     pub fn stop_heartbeat(&self) {
         let mut state = self.heartbeat.state.lock().unwrap();
         state.token.clear();
@@ -225,8 +410,6 @@ fn emit(tx: &Sender<Event>, ctx: &egui::Context, event: Event) {
 
 fn worker_loop(tasks: Arc<Mutex<Receiver<Task>>>, tx: Sender<Event>, ctx: egui::Context) {
     loop {
-        // Пока поток ждёт задачу, он держит блокировку; второй поток в это время
-        // выполняет полученную задачу и забирает следующую.
         let task = {
             let guard = tasks.lock().unwrap();
             guard.recv()
@@ -250,6 +433,22 @@ fn worker_loop(tasks: Arc<Mutex<Receiver<Task>>>, tx: Sender<Event>, ctx: egui::
             Task::Catalog { base_url } => {
                 let result = Api::new(&base_url).and_then(|api| api.catalog());
                 emit(&tx, &ctx, Event::Catalog(result));
+            }
+            Task::Files { base_url, token } => {
+                let result = Api::new(&base_url).and_then(|api| api.files(token.as_deref()));
+                emit(&tx, &ctx, Event::Files(result));
+            }
+            Task::DeleteFile {
+                base_url,
+                token,
+                file_id,
+            } => {
+                let result = Api::new(&base_url).and_then(|api| api.delete_file(&token, &file_id));
+                emit(&tx, &ctx, Event::FileDeleted { file_id, result });
+            }
+            Task::ClientLatest { base_url } => {
+                let result = Api::new(&base_url).and_then(|api| api.client_latest());
+                emit(&tx, &ctx, Event::ClientLatest(result));
             }
             Task::Report {
                 base_url,
@@ -366,63 +565,118 @@ fn report(
     }
 }
 
+/// Счётчик скорости: события отправляются не чаще пяти раз в секунду.
+struct Speed {
+    last_time: Instant,
+    last_bytes: u64,
+    value: f64,
+}
+
+impl Speed {
+    fn new() -> Self {
+        Self {
+            last_time: Instant::now(),
+            last_bytes: 0,
+            value: 0.0,
+        }
+    }
+
+    fn tick(&mut self, done: u64, total: u64) -> Option<f64> {
+        let elapsed = self.last_time.elapsed().as_secs_f64();
+        if elapsed < 0.2 && !(total > 0 && done >= total) {
+            return None;
+        }
+        let instant = done.saturating_sub(self.last_bytes) as f64 / elapsed.max(1e-3);
+        self.value = if self.value <= 0.0 {
+            instant
+        } else {
+            self.value * 0.7 + instant * 0.3
+        };
+        self.last_time = Instant::now();
+        self.last_bytes = done;
+        Some(self.value)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn download_job(
     base_url: String,
     token: Option<String>,
-    version_id: String,
+    key: Key,
     file: FileInfo,
-    dest_dir: PathBuf,
+    target: Target,
+    config_dir: PathBuf,
     cancel: Arc<AtomicBool>,
     tx: Sender<Event>,
     ctx: egui::Context,
 ) {
-    let api = Api::new(&base_url);
-    let result = match api {
+    let mut speed = Speed::new();
+    let mut progress = |downloaded: u64, total: u64| {
+        let Some(speed) = speed.tick(downloaded, total) else {
+            return;
+        };
+        let event = match &key {
+            Key::Version(version_id) => Event::DownloadProgress {
+                version_id: version_id.clone(),
+                downloaded,
+                total,
+                speed,
+            },
+            Key::Shared(file_id) => Event::FileDownloadProgress {
+                file_id: file_id.clone(),
+                downloaded,
+                total,
+                speed,
+            },
+            Key::Update => Event::UpdateProgress {
+                downloaded,
+                total,
+                speed,
+            },
+        };
+        let _ = tx.send(event);
+        ctx.request_repaint();
+    };
+    let result = match Api::new(&base_url) {
         Err(err) => Err(DownloadError::Api(err)),
         Ok(api) => {
-            let mut last_time = Instant::now();
-            let mut last_bytes = 0u64;
-            let mut speed = 0.0f64;
-            let mut progress = |downloaded: u64, total: u64| {
-                let elapsed = last_time.elapsed().as_secs_f64();
-                if elapsed >= 0.2 || (total > 0 && downloaded >= total) {
-                    let instant =
-                        (downloaded.saturating_sub(last_bytes)) as f64 / elapsed.max(1e-3);
-                    speed = if speed <= 0.0 {
-                        instant
-                    } else {
-                        speed * 0.7 + instant * 0.3
-                    };
-                    last_time = Instant::now();
-                    last_bytes = downloaded;
-                    let _ = tx.send(Event::DownloadProgress {
-                        version_id: version_id.clone(),
-                        downloaded,
-                        total,
-                        speed,
-                    });
-                    ctx.request_repaint();
+            let outcome = match &target {
+                Target::Dir(dir) => {
+                    api.download_file(&file, dir, token.as_deref(), &mut progress, &cancel)
                 }
+                Target::Exact(path) => api.download_to_path(
+                    &file,
+                    path.clone(),
+                    false,
+                    token.as_deref(),
+                    &mut progress,
+                    &cancel,
+                ),
             };
-            api.download_file(&file, &dest_dir, &mut progress, &cancel)
+            // Файлы, скачанные в папку клиента, запоминаются: при чистом выходе
+            // удаляются именно они, а не всё, что лежит рядом.
+            if let (Ok(outcome), Target::Dir(_)) = (&outcome, &target) {
+                if !config_dir.as_os_str().is_empty() {
+                    crate::cleanup::record_download(&config_dir, outcome.path());
+                }
+            }
+            outcome
         }
     };
-
-    if let Some(token) = token.as_deref() {
+    if let (Key::Version(version_id), Some(token)) = (&key, token.as_deref()) {
         match &result {
             Ok(_) => {
                 report(
                     &base_url,
                     Some(token),
-                    &version_id,
+                    version_id,
                     InstallStatus::Downloaded,
                     "файл загружен клиентом",
                 );
                 report(
                     &base_url,
                     Some(token),
-                    &version_id,
+                    version_id,
                     InstallStatus::Verified,
                     "контрольная сумма SHA-256 совпала",
                 );
@@ -431,7 +685,7 @@ fn download_job(
                 report(
                     &base_url,
                     Some(token),
-                    &version_id,
+                    version_id,
                     InstallStatus::Cancelled,
                     "пользователь отменил загрузку",
                 );
@@ -440,14 +694,59 @@ fn download_job(
                 report(
                     &base_url,
                     Some(token),
-                    &version_id,
+                    version_id,
                     InstallStatus::Failed,
                     &err.to_string(),
                 );
             }
         }
     }
-    emit(&tx, &ctx, Event::DownloadDone { version_id, result });
+    match key {
+        Key::Version(version_id) => emit(&tx, &ctx, Event::DownloadDone { version_id, result }),
+        Key::Shared(file_id) => emit(&tx, &ctx, Event::FileDownloadDone { file_id, result }),
+        Key::Update => {
+            let result = result
+                .map(|outcome| outcome.path().to_path_buf())
+                .map_err(|err| err.to_string())
+                .and_then(|path| {
+                    crate::update::validate(&path)?;
+                    Ok(path)
+                });
+            emit(&tx, &ctx, Event::UpdateDone { result });
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn upload_job(
+    base_url: String,
+    token: String,
+    file_id: String,
+    path: PathBuf,
+    title: String,
+    public: bool,
+    cancel: Arc<AtomicBool>,
+    tx: Sender<Event>,
+    ctx: egui::Context,
+) {
+    let mut speed = Speed::new();
+    let mut progress = |uploaded: u64, total: u64| {
+        let Some(speed) = speed.tick(uploaded, total) else {
+            return;
+        };
+        let _ = tx.send(Event::UploadProgress {
+            file_id: file_id.clone(),
+            uploaded,
+            total,
+            speed,
+        });
+        ctx.request_repaint();
+    };
+    let result = match Api::new(&base_url) {
+        Err(err) => Err(UploadError::Api(err)),
+        Ok(api) => api.upload_file(&token, &path, &title, public, &mut progress, &cancel),
+    };
+    emit(&tx, &ctx, Event::UploadDone { file_id, result });
 }
 
 fn heartbeat_loop(shared: Arc<HeartbeatShared>, tx: Sender<Event>, ctx: egui::Context) {
@@ -460,7 +759,6 @@ fn heartbeat_loop(shared: Arc<HeartbeatShared>, tx: Sender<Event>, ctx: egui::Co
         }
         if state.generation != seen {
             seen = state.generation;
-            // Первый heartbeat — вскоре после запуска, следующие — по интервалу сервера.
             deadline = if state.enabled && !state.token.is_empty() {
                 Some(Instant::now() + Duration::from_secs(3))
             } else {
@@ -485,14 +783,12 @@ fn heartbeat_loop(shared: Arc<HeartbeatShared>, tx: Sender<Event>, ctx: egui::Co
         let base_url = state.base_url.clone();
         let token = state.token.clone();
         drop(state);
-
         let result = Api::new(&base_url).and_then(|api| api.heartbeat(&token));
         let mut state = shared.state.lock().unwrap();
         match &result {
             Ok(reply) => {
                 state.interval = reply.heartbeat_interval_seconds.clamp(15, 3600);
                 if !reply.heartbeat_enabled {
-                    // Пользователь отключил heartbeat в кабинете — больше не отправляем.
                     state.enabled = false;
                 }
             }
@@ -523,17 +819,11 @@ mod tests {
     fn tasks_are_processed_and_events_returned() {
         let ctx = egui::Context::default();
         let service = Service::new(ctx);
-        service.send(Task::Privacy {
+        service.send(Task::Catalog {
             base_url: "http://127.0.0.1:1".to_owned(),
         });
-        let event = service
-            .events
-            .recv_timeout(Duration::from_secs(20))
-            .expect("событие");
-        match event {
-            Event::Privacy(Err(err)) => assert_eq!(err.status, None),
-            other => panic!("неожиданное событие: {other:?}"),
-        }
+        let event = wait_for(&service, |event| matches!(event, Event::Catalog(_)));
+        assert!(matches!(event, Event::Catalog(Err(_))));
     }
 
     #[test]
@@ -548,25 +838,73 @@ mod tests {
             assert_eq!(state.token, "token");
         }
         service.stop_heartbeat();
-        {
-            let state = service.heartbeat.state.lock().unwrap();
-            assert!(!state.enabled);
-            assert!(state.token.is_empty());
-        }
+        let state = service.heartbeat.state.lock().unwrap();
+        assert!(!state.enabled);
+        assert!(state.token.is_empty());
     }
 
     #[test]
     fn register_request_serializes_with_required_fields() {
         let request = RegisterRequest {
-            code: "ABCD-EFGH-IJKL".to_owned(),
-            device_uid: "a".repeat(64),
-            name: "ПК".to_owned(),
-            client_version: crate::api::CLIENT_VERSION.to_owned(),
+            code: String::new(),
+            device_uid: "a".repeat(32),
+            name: String::new(),
+            client_version: "0.4.0".to_owned(),
             consent: true,
-            consent_version: "1.0".to_owned(),
+            consent_version: String::new(),
         };
-        let json = serde_json::to_value(&request).unwrap();
-        assert_eq!(json["consent"], true);
-        assert_eq!(json["code"], "ABCD-EFGH-IJKL");
+        let json = serde_json::to_string(&request).unwrap();
+        assert!(json.contains("\"code\":\"\""));
+        assert!(json.contains("\"device_uid\""));
+        assert!(json.contains("\"consent\":true"));
+    }
+
+    #[test]
+    fn speed_counter_reports_after_the_interval() {
+        let mut speed = Speed::new();
+        // Сразу после создания события не отправляются: не чаще пяти раз в секунду.
+        assert!(speed.tick(0, 100).is_none());
+        let mut speed = Speed {
+            last_time: Instant::now() - Duration::from_millis(400),
+            last_bytes: 0,
+            value: 0.0,
+        };
+        let first = speed.tick(40, 100).expect("скорость после интервала");
+        assert!(first > 0.0);
+        assert!(speed.tick(41, 100).is_none());
+        // Завершение загрузки сообщается всегда.
+        assert!(speed.tick(100, 100).is_some());
+    }
+
+    /// Ожидает событие из фонового потока (сеть недоступна, ответ приходит быстро).
+    fn wait_for(service: &Service, wanted: impl Fn(&Event) -> bool) -> Event {
+        (0..600)
+            .filter_map(|_| {
+                std::thread::sleep(Duration::from_millis(10));
+                service.try_recv()
+            })
+            .find(|event| wanted(event))
+            .expect("событие получено")
+    }
+
+    #[test]
+    fn update_job_fails_fast_without_a_server() {
+        let ctx = egui::Context::default();
+        let service = Service::new(ctx);
+        let cancel = service.start_update(
+            "http://127.0.0.1:1".to_owned(),
+            FileInfo {
+                filename: "arc-client.exe".to_owned(),
+                size: 10,
+                sha256: "00".to_owned(),
+                content_type: String::new(),
+                download_url: "/d/00/arc-client.exe".to_owned(),
+                signature: Default::default(),
+                antivirus: String::new(),
+            },
+        );
+        let event = wait_for(&service, |event| matches!(event, Event::UpdateDone { .. }));
+        assert!(matches!(event, Event::UpdateDone { result: Err(_) }));
+        assert!(!cancel.load(Ordering::Relaxed));
     }
 }

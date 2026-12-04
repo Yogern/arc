@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Общие файлы · ARC{% endblock %}
+{% block container_class %} container-medium{% endblock %}
+{% block content %}
+  <div class="page-header">
+    <div>
+      <h1>Общие файлы</h1>
+      <p class="muted">Файлы, переданные через ARC: любой тип, проверка по SHA-256 при скачивании.</p>
+    </div>
+  </div>
+
+  {% if files %}
+    <div class="panel glass">
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Файл</th><th class="num">Размер</th><th>Добавлен</th><th class="num">Скачиваний</th><th></th></tr></thead>
+          <tbody>
+            {% for item in files %}
+              <tr>
+                <td>
+                  <strong>{{ item.filename }}</strong>
+                  {% if item.title %}<div class="muted">{{ item.title }}</div>{% endif %}
+                  <div class="muted"><code>{{ item.sha256 | short_hash(10) }}</code></div>
+                </td>
+                <td class="num">{{ item.size | filesize }}</td>
+                <td class="nowrap">{{ item.created_at | dt }}</td>
+                <td class="num">{{ item.downloads }}</td>
+                <td class="right"><a class="btn btn-sm" href="{{ download_url(item) }}" download>Скачать</a></td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  {% else %}
+    {{ ui.empty_state('Файлов пока нет', 'Отправьте файл через клиент ARC — он появится здесь и будет доступен по прямой ссылке.', 'folder') }}
+  {% endif %}
+{% endblock %}

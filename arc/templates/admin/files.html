@@ -1,0 +1,62 @@
+{% extends "admin/base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Файлы · Админ-панель ARC{% endblock %}
+{% block admin_content %}
+  <div class="page-header">
+    <div>
+      <h1>Общие файлы</h1>
+      <p class="muted">Передача любых файлов: тип не ограничен, предел размера — {{ limit_label }}. Публичные файлы видны всем, закрытые — только отправителю и администраторам.</p>
+    </div>
+    <div class="actions"><a class="btn" href="/files" target="_blank" rel="noopener">{{ icon('external-link') }}Публичная страница</a></div>
+  </div>
+
+  {% if auth.can_write %}
+    <section class="panel glass">
+      <h2>{{ icon('upload') }}Загрузить файл</h2>
+      <form class="form" method="post" action="/admin/files/new" enctype="multipart/form-data" data-once>
+        {{ csrf_input(auth) }}
+        <div class="form-row">
+          <div class="field"><label for="file">Файл</label><input id="file" type="file" name="file" required></div>
+          <div class="field"><label for="title">Подпись (необязательно)</label><input id="title" type="text" name="title" maxlength="200"></div>
+        </div>
+        <div class="check"><input id="public" type="checkbox" name="public" checked><label for="public">Публичный: виден всем и скачивается без регистрации</label></div>
+        <div class="row"><button class="btn btn-primary" type="submit">{{ icon('upload') }}<span class="btn-label">Загрузить</span></button></div>
+      </form>
+    </section>
+  {% endif %}
+
+  <section class="section panel glass">
+    <h2>{{ icon('folder') }}Файлы</h2>
+    {% if files %}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Файл</th><th class="num">Размер</th><th>Доступ</th><th>Отправитель</th><th>Добавлен</th><th class="num">Скачиваний</th><th></th></tr></thead>
+          <tbody>
+            {% for item in files %}
+              <tr>
+                <td>
+                  <strong>{{ item.filename }}</strong>
+                  {% if item.title %}<div class="muted">{{ item.title }}</div>{% endif %}
+                  <div class="muted"><code>{{ item.sha256 | short_hash(10) }}</code></div>
+                </td>
+                <td class="num">{{ item.size | filesize }}</td>
+                <td>{{ ui.badge('публичный' if item.is_public else 'закрытый', 'ok' if item.is_public else 'neutral') }}</td>
+                <td>{{ item.uploaded_by_user_id or item.uploaded_by_device_id or '—' }}</td>
+                <td class="nowrap">{{ item.created_at | dt }}</td>
+                <td class="num">{{ item.downloads }}</td>
+                <td class="right">
+                  <a class="btn btn-sm" href="{{ download_url(item) }}" download>Скачать</a>
+                  {% if auth.can_write %}
+                    <form class="inline-form" method="post" action="/admin/files/{{ item.id }}/delete">{{ csrf_input(auth) }}<button class="btn btn-sm btn-danger" type="submit">Удалить</button></form>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="muted">Файлов пока нет.</p>
+    {% endif %}
+  </section>
+{% endblock %}

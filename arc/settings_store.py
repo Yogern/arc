@@ -88,7 +88,7 @@ class SettingDef:
 
 
 def _definitions(settings: Settings) -> dict[str, SettingDef]:
-    max_upload = settings.max_upload_mb
+    max_upload = settings.max_upload_mb or 1_048_576
     session_max = settings.session_ttl_hours
     return {
         defn.key: defn
@@ -146,6 +146,19 @@ def _definitions(settings: Settings) -> dict[str, SettingDef]:
                 default=list(EXTENSION_TYPES),
                 group="Загрузки",
                 choices=tuple((ext, ext) for ext in EXTENSION_TYPES),
+            ),
+            SettingDef(
+                key="files.max_size_mb",
+                title="Максимальный размер общего файла, МБ",
+                description=(
+                    "0 — без искусственного предела: файл ограничен только свободным местом "
+                    "на диске сервера. Тип файла не ограничивается."
+                ),
+                kind="int",
+                default=0,
+                group="Загрузки",
+                minimum=0,
+                maximum=1_048_576,
             ),
             SettingDef(
                 key="publishing.require_clean_av",

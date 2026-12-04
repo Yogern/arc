@@ -413,6 +413,35 @@ def supervise(server_command: list[str], worker_command: list[str], env: dict[st
     return code if code else 1
 
 
+def start_console(settings) -> None:
+    """Интерактивная консоль рядом с сервером: help, status, create-admin, release…
+
+    Консоль работает в отдельном потоке и не мешает веб-серверу. Если интерактивного
+    ввода нет (облачный хостинг без терминала), консоль не запускается.
+    """
+    if os.environ.get("ARC_CONSOLE", "1").strip().lower() in {"0", "false", "no", "off"}:
+        return
+    try:
+        interactive = sys.stdin.isatty()
+    except (AttributeError, ValueError):
+        interactive = False
+    if not interactive:
+        return
+
+    import threading
+
+    def loop() -> None:
+        try:
+            from arc.console import Console
+
+            Console(settings=settings).run()
+        except Exception as exc:  # noqa: BLE001 — консоль не должна останавливать сервер
+            say(f"консоль остановлена: {exc}")
+
+    threading.Thread(target=loop, name="arc-console", daemon=True).start()
+    say("консоль управления включена: введите help для списка команд")
+
+
 def main() -> int:
     check_python()
     root = find_root()
@@ -430,6 +459,8 @@ def main() -> int:
     run_step("миграции", [sys.executable, "-m", "alembic", "upgrade", "head"], env, root)
     run_step("проверка конфигурации", [sys.executable, "-m", "arc.cli", "check-config"], env, root)
     bootstrap_owner(env, root)
+
+    start_console(settings)
 
     server_command = uvicorn_command(settings, port)
     worker_command = [sys.executable, "-m", "arc.worker"]

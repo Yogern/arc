@@ -20,7 +20,7 @@ from arc.db import build_engine, build_session_factory
 from arc.deps import AuthRequired, Forbidden, MfaSetupRequired, ReauthRequired
 from arc.middleware import AnonymousCsrfMiddleware, BodyLimitMiddleware, SecurityHeadersMiddleware
 from arc.routers import account as account_router
-from arc.routers import api, auth, health, public
+from arc.routers import api, auth, files, health, public
 from arc.routers.admin import router as admin_router
 from arc.settings_store import SettingsStore
 from arc.storage import Storage
@@ -171,6 +171,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(account_router.router)
     app.include_router(admin_router)
     app.include_router(api.router)
+    app.include_router(files.router)
     return app
 
 

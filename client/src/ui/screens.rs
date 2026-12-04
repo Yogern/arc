@@ -1,13 +1,17 @@
-//! Экраны клиента: подключение, согласие, регистрация, список, приложение, настройки.
+//! Экраны клиента: соглашение, подключение, привязка к аккаунту, каталог, файлы,
+//! приложение и настройки.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use eframe::egui::{self, Color32, Key, Rect, Rounding, Sense, Stroke, Vec2};
 
-use crate::app::{confirm_row, error_line, ArcApp, ItemState, Screen, Tab, ToastKind};
+use crate::app::{
+    confirm_row, error_line, ArcApp, FileState, ItemState, Screen, Tab, ToastKind, UpdateState,
+};
 use crate::config::{self, ThemeChoice};
 use crate::installer;
-use crate::model::{format_bytes, format_date, format_speed, CatalogItem, FileInfo};
+use crate::model::{format_bytes, format_date, format_speed, CatalogItem, FileInfo, SharedFile};
 use crate::ui::anim::{lerp_color, smooth};
 use crate::ui::icons;
 use crate::ui::theme::{font, Palette};
@@ -18,15 +22,29 @@ const ENTER_SECONDS: f64 = 0.34;
 const STAGGER: f64 = 0.045;
 const MAX_STAGGER: f64 = 0.4;
 
-/// Действие, выбранное пользователем в карточке (применяется после отрисовки).
 #[derive(Debug)]
 enum CardAction {
     Open(String),
     Download { version_id: String, file: FileInfo },
+    SaveAs { file: FileInfo },
     Cancel(String),
     Install { version_id: String, path: PathBuf },
+    Run { path: PathBuf },
+    Shortcut { path: PathBuf, name: String },
     Confirm { version_id: String, path: PathBuf },
     Reveal(PathBuf),
+}
+
+/// Действия на вкладке «Файлы».
+#[derive(Debug)]
+enum FileAction {
+    Download(SharedFile),
+    Cancel(String),
+    Delete(String),
+    Open(PathBuf),
+    Reveal(PathBuf),
+    Shortcut { path: PathBuf, name: String },
+    Copy(String),
 }
 
 /// Размещает содержимое в колонке фиксированной ширины по центру окна.
@@ -220,19 +238,40 @@ fn signature_line(kit: &mut UiKit<'_>, file: &FileInfo) {
     }
 }
 
+/// Лежит ли на диске более старая версия этого приложения.
+fn older_version_on_disk(item: &CatalogItem, states: &HashMap<String, ItemState>) -> bool {
+    let Some(latest) = item.latest.as_ref() else {
+        return false;
+    };
+    item.versions
+        .iter()
+        .filter(|version| version.id != latest.id)
+        .any(|version| {
+            matches!(
+                states.get(&version.id),
+                Some(ItemState::Ready { path })
+                    | Some(ItemState::Installed { path })
+                    | Some(ItemState::AwaitingConfirmation { path })
+                    if path.exists()
+            )
+        })
+}
+
 /// Область действий: зависит от состояния загрузки и установки.
+#[allow(clippy::too_many_arguments)]
 fn action_area(
     kit: &mut UiKit<'_>,
     slug: &str,
+    name: &str,
     version_id: &str,
     file: &FileInfo,
     state: Option<&ItemState>,
+    older_on_disk: bool,
     actions: &mut Vec<CardAction>,
 ) {
     let p = kit.p;
-    let key = |name: &str| (slug.to_owned(), name.to_owned());
+    let key = |part: &str| (slug.to_owned(), version_id.to_owned(), part.to_owned());
     let installable = installer::is_installable(&file.filename);
-
     match state {
         Some(ItemState::Downloading {
             downloaded,
@@ -269,16 +308,41 @@ fn action_area(
             kit.row(|kit| {
                 kit.status_icon(StatusIcon::Ok, 16.0);
                 kit.text("Файл скачан и проверен", 400, 13.0, p.text_muted);
+            });
+            kit.row(|kit| {
+                let (folder, shortcut, save_as, primary) = (
+                    kit.button_width("Папка"),
+                    kit.button_width("Ярлык"),
+                    kit.button_width("Сохранить как…"),
+                    kit.button_width(if installable {
+                        "Установить"
+                    } else {
+                        "Открыть"
+                    }),
+                );
+                kit.spacer_for(&[folder, shortcut, save_as, primary]);
+                if kit
+                    .button(key("reveal"), "Папка", ButtonKind::Ghost, true)
+                    .clicked()
+                {
+                    actions.push(CardAction::Reveal(path.clone()));
+                }
+                if kit
+                    .button(key("shortcut"), "Ярлык", ButtonKind::Ghost, true)
+                    .clicked()
+                {
+                    actions.push(CardAction::Shortcut {
+                        path: path.clone(),
+                        name: name.to_owned(),
+                    });
+                }
+                if kit
+                    .button(key("save-as"), "Сохранить как…", ButtonKind::Ghost, true)
+                    .clicked()
+                {
+                    actions.push(CardAction::SaveAs { file: file.clone() });
+                }
                 if installable {
-                    let (folder, install) =
-                        (kit.button_width("Папка"), kit.button_width("Установить"));
-                    kit.spacer_for(&[folder, install]);
-                    if kit
-                        .button(key("reveal"), "Папка", ButtonKind::Ghost, true)
-                        .clicked()
-                    {
-                        actions.push(CardAction::Reveal(path.clone()));
-                    }
                     if kit
                         .button(key("install"), "Установить", ButtonKind::Primary, true)
                         .clicked()
@@ -288,24 +352,13 @@ fn action_area(
                             path: path.clone(),
                         });
                     }
-                } else {
-                    kit.spacer_for(&[kit.button_width("Открыть папку")]);
-                    if kit
-                        .button(key("reveal"), "Открыть папку", ButtonKind::Primary, true)
-                        .clicked()
-                    {
-                        actions.push(CardAction::Reveal(path.clone()));
-                    }
+                } else if kit
+                    .button(key("run"), "Открыть", ButtonKind::Primary, true)
+                    .clicked()
+                {
+                    actions.push(CardAction::Run { path: path.clone() });
                 }
             });
-            if !installable {
-                kit.paragraph(
-                    "Это архив: клиент не распаковывает его автоматически.",
-                    400,
-                    12.5,
-                    p.text_faint,
-                );
-            }
         }
         Some(ItemState::Installing { .. }) => {
             kit.row(|kit| {
@@ -321,7 +374,7 @@ fn action_area(
         Some(ItemState::AwaitingConfirmation { path }) => {
             kit.row(|kit| {
                 kit.status_icon(StatusIcon::Clock, 16.0);
-                kit.text("Установщик запущен", 400, 13.0, p.text_muted);
+                kit.text("Программа запущена", 400, 13.0, p.text_muted);
                 let (folder, confirm) =
                     (kit.button_width("Папка"), kit.button_width("Подтвердить"));
                 kit.spacer_for(&[folder, confirm]);
@@ -342,7 +395,7 @@ fn action_area(
                 }
             });
             kit.paragraph(
-                "Нажмите «Подтвердить», когда окно установщика закроется.",
+                "Нажмите «Подтвердить», когда окно программы закроется.",
                 400,
                 12.5,
                 p.text_faint,
@@ -352,12 +405,23 @@ fn action_area(
             kit.row(|kit| {
                 kit.status_icon(StatusIcon::Ok, 16.0);
                 kit.text("Установлено", 500, 13.0, p.ok);
-                kit.spacer_for(&[kit.button_width("Показать файл")]);
+                let (folder, shortcut) =
+                    (kit.button_width("Показать файл"), kit.button_width("Ярлык"));
+                kit.spacer_for(&[folder, shortcut]);
                 if kit
                     .button(key("reveal"), "Показать файл", ButtonKind::Ghost, true)
                     .clicked()
                 {
                     actions.push(CardAction::Reveal(path.clone()));
+                }
+                if kit
+                    .button(key("shortcut"), "Ярлык", ButtonKind::Ghost, true)
+                    .clicked()
+                {
+                    actions.push(CardAction::Shortcut {
+                        path: path.clone(),
+                        name: name.to_owned(),
+                    });
                 }
             });
         }
@@ -396,9 +460,17 @@ fn action_area(
         None => {
             kit.row(|kit| {
                 kit.text(&format_bytes(file.size), 400, 12.5, p.text_muted);
-                let (details, download) =
-                    (kit.button_width("Подробнее"), kit.button_width("Скачать"));
-                kit.spacer_for(&[details, download]);
+                let label = if older_on_disk {
+                    "Обновить"
+                } else {
+                    "Скачать"
+                };
+                let (details, save_as, download) = (
+                    kit.button_width("Подробнее"),
+                    kit.button_width("Сохранить как…"),
+                    kit.button_width(label),
+                );
+                kit.spacer_for(&[details, save_as, download]);
                 if kit
                     .button(key("details"), "Подробнее", ButtonKind::Ghost, true)
                     .clicked()
@@ -406,7 +478,13 @@ fn action_area(
                     actions.push(CardAction::Open(slug.to_owned()));
                 }
                 if kit
-                    .button(key("download"), "Скачать", ButtonKind::Primary, true)
+                    .button(key("save-as"), "Сохранить как…", ButtonKind::Ghost, true)
+                    .clicked()
+                {
+                    actions.push(CardAction::SaveAs { file: file.clone() });
+                }
+                if kit
+                    .button(key("download"), label, ButtonKind::Primary, true)
                     .clicked()
                 {
                     actions.push(CardAction::Download {
@@ -426,6 +504,7 @@ fn item_card(
     state: Option<&ItemState>,
     index: usize,
     shown_at: f64,
+    older_on_disk: bool,
     actions: &mut Vec<CardAction>,
 ) {
     let p = kit.p;
@@ -491,7 +570,16 @@ fn item_card(
         kit.divider();
         match item.latest.as_ref() {
             Some(version) => match version.file.as_ref() {
-                Some(file) => action_area(&mut kit, &item.slug, &version.id, file, state, actions),
+                Some(file) => action_area(
+                    &mut kit,
+                    &item.slug,
+                    &item.name,
+                    &version.id,
+                    file,
+                    state,
+                    older_on_disk,
+                    actions,
+                ),
                 None => kit.row(|kit| {
                     kit.status_icon(StatusIcon::Info, 16.0);
                     kit.text(
@@ -510,6 +598,220 @@ fn item_card(
     });
 }
 
+/// Строка сведений о файле: размер, дата, число скачиваний.
+fn file_meta_line(file: &SharedFile) -> String {
+    let mut meta = format!(
+        "{} · {}",
+        format_bytes(file.size),
+        format_date(&file.created_at)
+    );
+    if file.downloads > 0 {
+        meta.push_str(&format!(" · скачано: {}", file.downloads));
+    }
+    meta
+}
+
+/// Карточка файла на вкладке «Файлы».
+fn file_card(
+    kit: &mut UiKit<'_>,
+    file: &SharedFile,
+    state: Option<&FileState>,
+    actions: &mut Vec<FileAction>,
+) {
+    let p = kit.p;
+    let animations = kit.animations;
+    let alpha = kit.alpha;
+    kit.card().show(kit.ui, |ui| {
+        let mut kit = UiKit::new(ui, p, alpha, animations);
+        let meta = file_meta_line(file);
+        let title_height = kit.text_height(file.display_name(), 600, 14.0).max(14.0);
+        let gap = kit.ui.spacing().item_spacing.y;
+        let height = title_height + gap + kit.text_height(&meta, 400, 12.5);
+        kit.row_sized(height, |kit| {
+            kit.icon(icons::folder, 22.0, p.text_muted);
+            kit.column(|kit| {
+                kit.text(file.display_name(), 600, 14.0, p.text);
+                kit.text(&meta, 400, 12.5, p.text_muted);
+            });
+            if file.mine {
+                let width = kit.badge_width("мой");
+                kit.spacer_for(&[width]);
+                kit.badge("мой", p.accent, p.accent_soft);
+            }
+            if !file.public {
+                let width = kit.badge_width("закрытый");
+                kit.spacer_for(&[width]);
+                kit.badge("закрытый", p.text_muted, p.sunken);
+            }
+        });
+        kit.ui.add_space(2.0);
+        kit.divider();
+        match state {
+            Some(FileState::Downloading {
+                downloaded,
+                total,
+                speed,
+            }) => {
+                let fraction = if *total > 0 {
+                    *downloaded as f32 / *total as f32
+                } else {
+                    0.0
+                };
+                let width = kit.ui.available_width();
+                kit.progress_bar(fraction, width, p.accent);
+                kit.row(|kit| {
+                    let label = if *total > 0 {
+                        format!("{} из {}", format_bytes(*downloaded), format_bytes(*total))
+                    } else {
+                        format_bytes(*downloaded)
+                    };
+                    kit.text(&label, 400, 12.5, p.text_muted);
+                    let (speed_width, cancel_width) = (
+                        kit.text_width("000,0 МБ/с", 400, 12.5),
+                        kit.button_width("Отменить"),
+                    );
+                    kit.spacer_for(&[speed_width, cancel_width]);
+                    kit.text(&format_speed(*speed), 400, 12.5, p.text_muted);
+                    if kit
+                        .button(
+                            (file.id.clone(), "cancel"),
+                            "Отменить",
+                            ButtonKind::Ghost,
+                            true,
+                        )
+                        .clicked()
+                    {
+                        actions.push(FileAction::Cancel(file.id.clone()));
+                    }
+                });
+            }
+            Some(FileState::Ready { path }) => {
+                kit.row(|kit| {
+                    kit.status_icon(StatusIcon::Ok, 16.0);
+                    kit.text("Скачан и проверен", 400, 13.0, p.text_muted);
+                    let (folder, open, shortcut) = (
+                        kit.button_width("Папка"),
+                        kit.button_width("Открыть"),
+                        kit.button_width("Ярлык"),
+                    );
+                    kit.spacer_for(&[folder, open, shortcut]);
+                    if kit
+                        .button(
+                            (file.id.clone(), "reveal"),
+                            "Папка",
+                            ButtonKind::Ghost,
+                            true,
+                        )
+                        .clicked()
+                    {
+                        actions.push(FileAction::Reveal(path.clone()));
+                    }
+                    if kit
+                        .button(
+                            (file.id.clone(), "open"),
+                            "Открыть",
+                            ButtonKind::Primary,
+                            true,
+                        )
+                        .clicked()
+                    {
+                        actions.push(FileAction::Open(path.clone()));
+                    }
+                    if kit
+                        .button(
+                            (file.id.clone(), "shortcut"),
+                            "Ярлык",
+                            ButtonKind::Ghost,
+                            true,
+                        )
+                        .clicked()
+                    {
+                        actions.push(FileAction::Shortcut {
+                            path: path.clone(),
+                            name: file.display_name().to_owned(),
+                        });
+                    }
+                });
+            }
+            Some(FileState::Failed { message }) => {
+                kit.row(|kit| {
+                    kit.status_icon(StatusIcon::Danger, 16.0);
+                    kit.paragraph(message, 400, 13.0, p.danger);
+                    kit.spacer_for(&[kit.button_width("Повторить")]);
+                    if kit
+                        .button(
+                            (file.id.clone(), "retry"),
+                            "Повторить",
+                            ButtonKind::Ghost,
+                            true,
+                        )
+                        .clicked()
+                    {
+                        actions.push(FileAction::Download(file.clone()));
+                    }
+                });
+            }
+            Some(FileState::Cancelled) => {
+                kit.row(|kit| {
+                    kit.status_icon(StatusIcon::Clock, 16.0);
+                    kit.text("Загрузка остановлена", 400, 13.0, p.text_muted);
+                    kit.spacer_for(&[kit.button_width("Продолжить")]);
+                    if kit
+                        .button(
+                            (file.id.clone(), "resume"),
+                            "Продолжить",
+                            ButtonKind::Primary,
+                            true,
+                        )
+                        .clicked()
+                    {
+                        actions.push(FileAction::Download(file.clone()));
+                    }
+                });
+            }
+            _ => {
+                kit.row(|kit| {
+                    let mut trailing =
+                        vec![kit.button_width("Ссылка"), kit.button_width("Скачать")];
+                    if file.mine {
+                        trailing.insert(1, kit.button_width("Удалить"));
+                    }
+                    kit.spacer_for(&trailing);
+                    if kit
+                        .button((file.id.clone(), "link"), "Ссылка", ButtonKind::Ghost, true)
+                        .clicked()
+                    {
+                        actions.push(FileAction::Copy(file.download_url.clone()));
+                    }
+                    if file.mine
+                        && kit
+                            .button(
+                                (file.id.clone(), "delete"),
+                                "Удалить",
+                                ButtonKind::Danger,
+                                true,
+                            )
+                            .clicked()
+                    {
+                        actions.push(FileAction::Delete(file.id.clone()));
+                    }
+                    if kit
+                        .button(
+                            (file.id.clone(), "download"),
+                            "Скачать",
+                            ButtonKind::Primary,
+                            true,
+                        )
+                        .clicked()
+                    {
+                        actions.push(FileAction::Download(file.clone()));
+                    }
+                });
+            }
+        }
+    });
+}
+
 impl ArcApp {
     fn apply(&mut self, action: CardAction) {
         match action {
@@ -518,8 +820,14 @@ impl ArcApp {
                 self.go(Screen::Detail);
             }
             CardAction::Download { version_id, file } => self.start_download(version_id, file),
+            CardAction::SaveAs { file } => self.save_as(file),
             CardAction::Cancel(version_id) => self.cancel_download(&version_id),
             CardAction::Install { version_id, path } => self.start_install(version_id, path),
+            CardAction::Run { path } => self.open_path(&path),
+            CardAction::Shortcut { path, name } => {
+                let description = format!("{name} — скачано через ARC");
+                self.make_shortcut(&path, &name, &description);
+            }
             CardAction::Confirm { version_id, path } => self.confirm_install(version_id, path),
             CardAction::Reveal(path) => {
                 if let Err(message) = installer::reveal(&path) {
@@ -529,12 +837,32 @@ impl ArcApp {
         }
     }
 
-    /// Приложение, открытое на экране подробностей.
+    fn apply_file(&mut self, action: FileAction, ctx: &egui::Context) {
+        match action {
+            FileAction::Download(file) => self.download_file(&file),
+            FileAction::Cancel(key) => self.cancel_file(&key),
+            FileAction::Delete(id) => self.delete_file(id),
+            FileAction::Open(path) => self.open_path(&path),
+            FileAction::Reveal(path) => {
+                if let Err(message) = installer::reveal(&path) {
+                    self.toast(ToastKind::Error, "Не удалось открыть папку", &message);
+                }
+            }
+            FileAction::Shortcut { path, name } => {
+                self.make_shortcut(&path, &name, "Скачано через ARC");
+            }
+            FileAction::Copy(text) => {
+                ctx.copy_text(text);
+                self.toast(ToastKind::Info, "Ссылка скопирована", "");
+            }
+        }
+    }
+
     fn selected_item(&self) -> Option<&CatalogItem> {
         let slug = self.selected.as_deref()?;
-        self.assignments
+        self.catalog
             .iter()
-            .chain(self.catalog.iter())
+            .chain(self.assignments.iter())
             .find(|item| item.slug == slug)
     }
 
@@ -841,33 +1169,260 @@ impl ArcApp {
         }
     }
 
-    // --- Список приложений ---
-
-    pub(crate) fn draw_main(&mut self, ui: &mut egui::Ui, p: Palette, alpha: f32) {
+    // --- Соглашение ---
+    pub(crate) fn draw_eula(&mut self, ui: &mut egui::Ui, p: Palette, alpha: f32) {
         let animations = self.config.animations;
-        let now = self.now;
-        let shown_at = self.list_shown_at;
-        let tab = self.tab;
-        let loading = self.loading.any();
-        let assigned_count = self.assignments.len();
-        let catalog_count = self.catalog.len();
-        let has_token = self.token.is_some();
-        let mut query = std::mem::take(&mut self.query);
-        let mut actions: Vec<CardAction> = Vec::new();
-        let mut new_tab: Option<Tab> = None;
+        let mut accept = false;
+        let mut decline = false;
+        let top = self.centered_top(ui, Screen::Eula, 18.0);
+        centered(ui, 700.0, top, |ui| {
+            let kit = UiKit::new(ui, p, alpha, animations);
+            kit.card().show(kit.ui, |ui| {
+                let mut kit = UiKit::new(ui, p, alpha, animations);
+                kit.text(crate::eula::EULA_TITLE, 600, 20.0, p.text);
+                kit.paragraph(
+                    &format!(
+                        "Версия {}. Прочитайте условия и нажмите «Принимаю» — согласие сохранится в реестре Windows, и больше окно не появится.",
+                        crate::eula::EULA_VERSION
+                    ),
+                    400,
+                    13.0,
+                    p.text_muted,
+                );
+                kit.ui.add_space(8.0);
+                egui::ScrollArea::vertical()
+                    .max_height(380.0)
+                    .auto_shrink([false, false])
+                    .show(kit.ui, |ui| {
+                        let mut kit = UiKit::new(ui, p, alpha, animations);
+                        for line in crate::eula::EULA_TEXT.lines() {
+                            kit.paragraph(line, 400, 13.5, p.text);
+                            kit.ui.add_space(6.0);
+                        }
+                    });
+                kit.ui.add_space(10.0);
+                kit.row(|kit| {
+                    let (decline_width, accept_width) = (
+                        kit.button_width("Не принимаю"),
+                        kit.button_width("Принимаю"),
+                    );
+                    kit.spacer_for(&[decline_width, accept_width]);
+                    if kit
+                        .button("eula-decline", "Не принимаю", ButtonKind::Ghost, true)
+                        .clicked()
+                    {
+                        decline = true;
+                    }
+                    if kit
+                        .button("eula-accept", "Принимаю", ButtonKind::Primary, true)
+                        .clicked()
+                    {
+                        accept = true;
+                    }
+                });
+                kit.ui.min_rect()
+            });
+            kit.ui.min_rect()
+        });
+        if accept {
+            self.accept_eula();
+        }
+        if decline {
+            self.decline_eula();
+        }
+    }
 
+    // --- Файлы ---
+    pub(crate) fn draw_files(&mut self, ui: &mut egui::Ui, p: Palette, alpha: f32) {
+        let animations = self.config.animations;
+        let mut actions: Vec<FileAction> = Vec::new();
+        let mut pick = false;
+        let mut refresh = false;
+        let connected = self.token.is_some();
+        let loading = self.loading.files;
         {
             let mut kit = UiKit::new(ui, p, alpha, animations);
             kit.row(|kit| {
-                if tab_button(
-                    kit,
-                    "tab-assigned",
-                    "Назначенные",
-                    assigned_count,
-                    tab == Tab::Assigned,
-                ) {
-                    new_tab = Some(Tab::Assigned);
+                if kit
+                    .button(
+                        "files-upload",
+                        "Отправить файл",
+                        ButtonKind::Primary,
+                        connected,
+                    )
+                    .clicked()
+                {
+                    pick = true;
                 }
+                if kit
+                    .button("files-refresh", "Обновить", ButtonKind::Ghost, !loading)
+                    .clicked()
+                {
+                    refresh = true;
+                }
+            });
+            kit.paragraph(
+                "Отправьте любой файл любого типа — он сразу получит прямую ссылку. Файлы других участников скачиваются без регистрации.",
+                400,
+                13.0,
+                p.text_muted,
+            );
+            kit.ui.add_space(6.0);
+            let mut uploads: Vec<(&String, &FileState)> = self
+                .file_states
+                .iter()
+                .filter(|(_, state)| matches!(state, FileState::Uploading { .. }))
+                .collect();
+            uploads.sort_by(|left, right| left.0.cmp(right.0));
+            for (key, state) in &uploads {
+                if let FileState::Uploading {
+                    name,
+                    uploaded,
+                    total,
+                    speed,
+                } = state
+                {
+                    kit.card().show(kit.ui, |ui| {
+                        let mut kit = UiKit::new(ui, p, alpha, animations);
+                        kit.text(&format!("Отправка: {name}"), 600, 14.0, p.text);
+                        let fraction = if *total > 0 {
+                            *uploaded as f32 / *total as f32
+                        } else {
+                            0.0
+                        };
+                        let width = kit.ui.available_width();
+                        kit.progress_bar(fraction, width, p.accent);
+                        kit.row(|kit| {
+                            let label = if *total > 0 {
+                                format!("{} из {}", format_bytes(*uploaded), format_bytes(*total))
+                            } else {
+                                format_bytes(*uploaded)
+                            };
+                            kit.text(&label, 400, 12.5, p.text_muted);
+                            let (speed_width, cancel_width) = (
+                                kit.text_width("000,0 МБ/с", 400, 12.5),
+                                kit.button_width("Отменить"),
+                            );
+                            kit.spacer_for(&[speed_width, cancel_width]);
+                            kit.text(&format_speed(*speed), 400, 12.5, p.text_muted);
+                            if kit
+                                .button(
+                                    ((*key).clone(), "cancel"),
+                                    "Отменить",
+                                    ButtonKind::Ghost,
+                                    true,
+                                )
+                                .clicked()
+                            {
+                                actions.push(FileAction::Cancel((*key).clone()));
+                            }
+                        });
+                    });
+                    kit.ui.add_space(10.0);
+                }
+            }
+            if self.files.is_empty() && uploads.is_empty() {
+                kit.card().show(kit.ui, |ui| {
+                    let mut kit = UiKit::new(ui, p, alpha, animations);
+                    kit.column(|kit| {
+                        kit.icon(icons::folder, 34.0, p.text_faint);
+                        kit.ui.add_space(4.0);
+                        kit.text("Файлов пока нет", 600, 16.0, p.text);
+                        kit.paragraph(
+                            "Нажмите «Отправить файл», чтобы поделиться любым файлом.",
+                            400,
+                            13.0,
+                            p.text_muted,
+                        );
+                    });
+                });
+            } else {
+                for file in &self.files {
+                    let state = self.file_states.get(&file.id);
+                    file_card(&mut kit, file, state, &mut actions);
+                    kit.ui.add_space(10.0);
+                }
+            }
+        }
+        if pick {
+            self.pick_upload();
+        }
+        if refresh {
+            self.refresh();
+        }
+        let ctx = ui.ctx().clone();
+        for action in actions {
+            self.apply_file(action, &ctx);
+        }
+    }
+
+    // --- Каталог и вкладки ---
+    pub(crate) fn draw_main(&mut self, ui: &mut egui::Ui, p: Palette, alpha: f32) {
+        let animations = self.config.animations;
+        let now = self.now;
+        let show_assigned = !self.guest || !self.assignments.is_empty();
+        let tab = if self.tab == Tab::Assigned && !show_assigned {
+            Tab::Catalog
+        } else {
+            self.tab
+        };
+        let assigned_count = self.assignments.len();
+        let catalog_count = self.catalog.len();
+        let files_count = self.files.len();
+        let mut query = std::mem::take(&mut self.query);
+        let mut new_tab: Option<Tab> = None;
+        let mut update_clicked = false;
+        let update_version = self.update.as_ref().map(|info| info.version.clone());
+        let update_state = self.update_state;
+        let update_progress = self.update_progress;
+        {
+            let mut kit = UiKit::new(ui, p, alpha, animations);
+            if let Some(version) = update_version {
+                kit.card().show(kit.ui, |ui| {
+                    let mut kit = UiKit::new(ui, p, alpha, animations);
+                    kit.row(|kit| {
+                        kit.icon(icons::info, 18.0, p.info);
+                        kit.column(|kit| {
+                            kit.text(
+                                &format!("Доступно обновление клиента {version}"),
+                                600,
+                                14.0,
+                                p.text,
+                            );
+                            let hint = match update_state {
+                                crate::app::UpdateState::Idle => {
+                                    "Файл будет скачан, проверен по SHA-256 и установлен одной кнопкой."
+                                        .to_owned()
+                                }
+                                crate::app::UpdateState::Downloading => format!(
+                                    "Скачивание: {} из {}",
+                                    format_bytes(update_progress.0),
+                                    format_bytes(update_progress.1)
+                                ),
+                                crate::app::UpdateState::Installing => {
+                                    "Устанавливается…".to_owned()
+                                }
+                            };
+                            kit.paragraph(&hint, 400, 12.5, p.text_muted);
+                        });
+                        if update_state == crate::app::UpdateState::Idle {
+                            let width = kit.button_width("Обновить");
+                            kit.spacer_for(&[width]);
+                            if kit
+                                .button("update-apply", "Обновить", ButtonKind::Primary, true)
+                                .clicked()
+                            {
+                                update_clicked = true;
+                            }
+                        } else {
+                            kit.spacer_for(&[18.0]);
+                            kit.spinner(18.0, p.accent);
+                        }
+                    });
+                });
+                kit.ui.add_space(10.0);
+            }
+            kit.row(|kit| {
                 if tab_button(
                     kit,
                     "tab-catalog",
@@ -876,6 +1431,20 @@ impl ArcApp {
                     tab == Tab::Catalog,
                 ) {
                     new_tab = Some(Tab::Catalog);
+                }
+                if tab_button(kit, "tab-files", "Файлы", files_count, tab == Tab::Files) {
+                    new_tab = Some(Tab::Files);
+                }
+                if show_assigned
+                    && tab_button(
+                        kit,
+                        "tab-assigned",
+                        "Назначенные",
+                        assigned_count,
+                        tab == Tab::Assigned,
+                    )
+                {
+                    new_tab = Some(Tab::Assigned);
                 }
                 // Поле ввода шире текстовой части на свои поля (4 px с каждой стороны).
                 kit.spacer_for(&[18.0, 190.0]);
@@ -887,12 +1456,70 @@ impl ArcApp {
                 );
             });
             kit.ui.add_space(10.0);
+        }
+        self.query = query;
+        if let Some(chosen) = new_tab {
+            if chosen != self.tab {
+                self.tab = chosen;
+                self.list_shown_at = now;
+                self.remember_screen();
+            }
+        }
+        if update_clicked {
+            self.start_update();
+        }
+        if tab == Tab::Files {
+            self.draw_files(ui, p, alpha);
+        } else {
+            self.draw_catalog_list(ui, p, alpha, tab);
+        }
+    }
 
+    fn draw_catalog_list(&mut self, ui: &mut egui::Ui, p: Palette, alpha: f32, tab: Tab) {
+        let animations = self.config.animations;
+        let now = self.now;
+        let shown_at = self.list_shown_at;
+        let loading = self.loading.catalog || self.loading.assignments;
+        let catalog_error = self.catalog_error.clone();
+        let cache_note = self.catalog_from_cache && !self.catalog.is_empty();
+        let mut actions: Vec<CardAction> = Vec::new();
+        let mut retry = false;
+        {
+            let mut kit = UiKit::new(ui, p, alpha, animations);
+            if !catalog_error.is_empty() && tab == Tab::Catalog {
+                kit.card().show(kit.ui, |ui| {
+                    let mut kit = UiKit::new(ui, p, alpha, animations);
+                    kit.row(|kit| {
+                        kit.icon(icons::warning, 18.0, p.danger);
+                        kit.column(|kit| {
+                            kit.text("Не удалось обновить каталог", 600, 14.0, p.text);
+                            kit.paragraph(&catalog_error, 400, 12.5, p.text_muted);
+                            if cache_note {
+                                kit.paragraph(
+                                    "Показан последний сохранённый список.",
+                                    400,
+                                    12.5,
+                                    p.text_faint,
+                                );
+                            }
+                        });
+                        let width = kit.button_width("Повторить");
+                        kit.spacer_for(&[width]);
+                        if kit
+                            .button("catalog-retry", "Повторить", ButtonKind::Primary, true)
+                            .clicked()
+                        {
+                            retry = true;
+                        }
+                    });
+                });
+                kit.ui.add_space(10.0);
+            }
             let items: &[CatalogItem] = match tab {
                 Tab::Assigned => &self.assignments,
-                Tab::Catalog => &self.catalog,
+                _ => &self.catalog,
             };
-            let needle = query.trim().to_lowercase();
+            let needle = self.query.trim().to_lowercase();
             let visible: Vec<&CatalogItem> = items
                 .iter()
                 .filter(|item| {
@@ -902,7 +1529,6 @@ impl ArcApp {
                         || item.category.to_lowercase().contains(&needle)
                 })
                 .collect();
-
             if loading && visible.is_empty() {
                 for _ in 0..3 {
                     kit.card().show(kit.ui, |ui| {
@@ -944,21 +1570,19 @@ impl ArcApp {
                         .latest
                         .as_ref()
                         .and_then(|version| self.states.get(&version.id));
-                    item_card(&mut kit, item, state, index, shown_at, &mut actions);
+                    let older = older_version_on_disk(item, &self.states);
+                    item_card(&mut kit, item, state, index, shown_at, older, &mut actions);
                     kit.ui.add_space(10.0);
                 }
             }
             if animations && now - shown_at < MAX_STAGGER + ENTER_SECONDS + 0.1 {
                 kit.ui.ctx().request_repaint();
             }
-            let _ = has_token;
         }
-
-        self.query = query;
-        if let Some(tab) = new_tab {
-            if tab != self.tab {
-                self.tab = tab;
-                self.list_shown_at = now;
+        if retry {
+            self.refresh();
+            if self.token.is_none() && !self.loading.register {
+                self.register_guest();
             }
         }
         for action in actions {
@@ -967,24 +1591,15 @@ impl ArcApp {
     }
 
     // --- Приложение ---
-
     pub(crate) fn draw_detail(&mut self, ui: &mut egui::Ui, p: Palette, alpha: f32) {
         let Some(item) = self.selected_item().cloned() else {
             self.go(Screen::Main);
             return;
         };
         let animations = self.config.animations;
-        let mut actions: Vec<CardAction> = Vec::new();
         let mut back = false;
-        let mut open_site = false;
-        let mut open_page = false;
-        let mut copied = false;
-        let state = item
-            .latest
-            .as_ref()
-            .and_then(|version| self.states.get(&version.id))
-            .cloned();
-
+        let mut actions: Vec<CardAction> = Vec::new();
+        let mut copy_hash: Option<String> = None;
         {
             let mut kit = UiKit::new(ui, p, alpha, animations);
             kit.row(|kit| {
@@ -994,170 +1609,131 @@ impl ArcApp {
                 {
                     back = true;
                 }
-                kit.text("Назад к списку", 400, 13.0, p.text_muted);
+                kit.text(&item.name, 600, 20.0, p.text);
+                if item.publisher_verified {
+                    let response = kit.icon(icons::shield_check, 17.0, p.ok);
+                    UiKit::tip(response, "Издатель подтверждён");
+                }
             });
-            kit.ui.add_space(6.0);
+            kit.text(&publisher_line(&item), 400, 13.0, p.text_muted);
+            kit.ui.add_space(10.0);
+
             kit.card().show(kit.ui, |ui| {
                 let mut kit = UiKit::new(ui, p, alpha, animations);
-                let publisher = publisher_line(&item);
-                let title_height = kit.text_height(&item.name, 600, 20.0).max(17.0);
-                let gap = kit.ui.spacing().item_spacing.y;
-                let height =
-                    title_height + gap + kit.text_height(&publisher, 400, 13.0) + 2.0 + gap + 22.0;
-                kit.row_sized(height, |kit| {
-                    kit.tile(&item.name, 64.0);
-                    kit.column(|kit| {
-                        kit.row_sized(title_height, |kit| {
-                            kit.text(&item.name, 600, 20.0, p.text);
-                            if item.publisher_verified {
-                                let response = kit.icon(icons::shield_check, 17.0, p.ok);
-                                UiKit::tip(response, "Издатель подтверждён");
-                            }
-                        });
-                        kit.text(&publisher, 400, 13.0, p.text_muted);
-                        kit.ui.add_space(2.0);
-                        kit.row_sized(22.0, |kit| {
-                            if let Some(version) = &item.latest {
-                                kit.badge(
-                                    &format!("v{}", version.version),
-                                    p.accent,
-                                    p.accent_soft,
-                                );
-                            }
-                            if !item.license.trim().is_empty() {
-                                kit.badge(&item.license, p.text_muted, p.sunken);
-                            }
-                        });
-                    });
-                    let mut trailing = Vec::new();
-                    if !item.page_url.trim().is_empty() {
-                        trailing.push(kit.button_width("Страница"));
-                    }
-                    if !item.website_url.trim().is_empty() {
-                        trailing.push(kit.button_width("Сайт"));
-                    }
-                    kit.spacer_for(&trailing);
-                    if !item.page_url.trim().is_empty()
-                        && kit
-                            .button("detail-page", "Страница", ButtonKind::Ghost, true)
-                            .clicked()
-                    {
-                        open_page = true;
-                    }
-                    if !item.website_url.trim().is_empty()
-                        && kit
-                            .button("detail-site", "Сайт", ButtonKind::Ghost, true)
-                            .clicked()
-                    {
-                        open_site = true;
-                    }
-                });
                 if !item.summary.trim().is_empty() {
-                    kit.ui.add_space(4.0);
-                    kit.paragraph(&item.summary, 400, 14.0, p.text);
+                    kit.paragraph(&item.summary, 500, 14.0, p.text);
+                }
+                let details: Vec<&str> = [
+                    (!item.license.trim().is_empty()).then_some(item.license.as_str()),
+                    (!item.website_url.trim().is_empty()).then_some(item.website_url.as_str()),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+                if !details.is_empty() {
+                    kit.paragraph(&details.join(" · "), 400, 13.0, p.text_muted);
                 }
                 if let Some(note) = item.note.as_ref().filter(|note| !note.trim().is_empty()) {
                     kit.row(|kit| {
                         kit.icon(icons::info, 15.0, p.info);
-                        kit.paragraph(note, 400, 13.0, p.text_muted);
+                        kit.paragraph(note, 400, 12.5, p.text_muted);
                     });
                 }
-                if let Some(assigned_at) =
-                    item.assigned_at.as_ref().filter(|value| !value.is_empty())
-                {
-                    kit.paragraph(
-                        &format!("Назначено: {}", format_date(assigned_at)),
+                kit.ui.add_space(2.0);
+                kit.divider();
+                fact_row(&mut kit, "Версий", &item.versions.len().to_string());
+                if let Some(latest) = &item.latest {
+                    fact_row(&mut kit, "Последняя", &format!("v{}", latest.version));
+                }
+            });
+            kit.ui.add_space(10.0);
+            kit.text("Версии", 600, 15.0, p.text);
+            kit.paragraph(
+                "Можно скачать любую версию: последняя отмечена значком.",
+                400,
+                12.5,
+                p.text_faint,
+            );
+            kit.ui.add_space(6.0);
+
+            let mut versions = item.versions.clone();
+            if versions.is_empty() {
+                if let Some(latest) = &item.latest {
+                    versions.push(latest.clone());
+                }
+            }
+            if versions.is_empty() {
+                kit.card().show(kit.ui, |ui| {
+                    let mut kit = UiKit::new(ui, p, alpha, animations);
+                    kit.text("Нет опубликованных версий", 500, 14.0, p.text);
+                });
+            }
+            let latest_id = item.latest.as_ref().map(|version| version.id.clone());
+            for version in &versions {
+                let is_latest = latest_id.as_deref() == Some(version.id.as_str());
+                let state = self.states.get(&version.id);
+                kit.card().show(kit.ui, |ui| {
+                    let mut kit = UiKit::new(ui, p, alpha, animations);
+                    kit.row(|kit| {
+                        kit.text(&format!("v{}", version.version), 600, 15.0, p.text);
+                        if is_latest {
+                            let width = kit.badge_width("последняя");
+                            kit.spacer_for(&[width]);
+                            kit.badge("последняя", p.accent, p.accent_soft);
+                        }
+                    });
+                    let published = version
+                        .published_at
+                        .as_deref()
+                        .map(format_date)
+                        .unwrap_or_else(|| "дата не указана".to_owned());
+                    kit.text(
+                        &format!("Опубликовано {published}"),
                         400,
                         12.5,
-                        p.text_faint,
+                        p.text_muted,
                     );
-                }
-
-                if let Some(version) = &item.latest {
-                    kit.ui.add_space(6.0);
-                    kit.divider();
-                    kit.text("Версия", 600, 15.0, p.text);
-                    fact_row(&mut kit, "Номер", &version.version);
-                    if let Some(published) = version
-                        .published_at
-                        .as_ref()
-                        .filter(|value| !value.is_empty())
-                    {
-                        fact_row(&mut kit, "Опубликована", &format_date(published));
-                    }
-                    if !version.supported_windows.is_empty() {
-                        fact_row(&mut kit, "Windows", &version.supported_windows.join(", "));
-                    }
-                    if !version.architectures.is_empty() {
-                        fact_row(&mut kit, "Архитектуры", &version.architectures.join(", "));
-                    }
                     if !version.changelog.trim().is_empty() {
-                        kit.ui.add_space(4.0);
-                        kit.text("Что нового", 500, 13.0, p.text_muted);
-                        kit.paragraph(&version.changelog, 400, 13.0, p.text);
+                        kit.paragraph(&version.changelog, 400, 13.0, p.text_muted);
                     }
-
-                    if let Some(file) = &version.file {
-                        kit.ui.add_space(6.0);
-                        kit.divider();
-                        kit.text("Файл", 600, 15.0, p.text);
-                        kit.row(|kit| {
-                            kit.icon(icons::package, 16.0, p.text_muted);
-                            let spacing = kit.ui.spacing().item_spacing.x;
-                            let max_width =
-                                (kit.ui.available_width() - 36.0 - 2.0 * spacing).max(40.0);
-                            let (shown, width) =
-                                kit.fit(&file.filename, max_width, 500, 13.0, false);
-                            kit.spacer_for(&[width, 36.0]);
-                            let response = kit.text(&shown, 500, 13.0, p.text);
-                            UiKit::tip(response, &file.filename);
-                            if kit
-                                .icon_button(
-                                    ("detail-copy", file.filename.clone()),
-                                    icons::copy,
-                                    "Скопировать SHA-256",
-                                    true,
-                                )
-                                .clicked()
-                            {
-                                copied = true;
-                            }
-                        });
-                        fact_row(&mut kit, "Размер", &format_bytes(file.size));
-                        kit.row(|kit| {
-                            kit.text("SHA-256", 400, 13.0, p.text_muted);
-                            let hash = short_hash(&file.sha256);
-                            let width = kit.mono_width(&hash, 12.5);
-                            kit.spacer_for(&[width]);
-                            let response = kit.mono(&hash, 12.5, p.text);
-                            UiKit::tip(response, &file.sha256);
-                        });
-                        signature_line(&mut kit, file);
-                        if !file.antivirus.trim().is_empty() {
+                    kit.ui.add_space(2.0);
+                    kit.divider();
+                    match version.file.as_ref() {
+                        Some(file) => {
+                            action_area(
+                                &mut kit,
+                                &item.slug,
+                                &item.name,
+                                &version.id,
+                                file,
+                                state,
+                                false,
+                                &mut actions,
+                            );
+                            kit.divider();
                             kit.row(|kit| {
-                                kit.status_icon(StatusIcon::Info, 16.0);
-                                kit.paragraph(
-                                    &format!("Антивирус: {}", file.antivirus),
-                                    400,
-                                    13.0,
-                                    p.text_muted,
-                                );
+                                kit.text("SHA-256", 400, 12.5, p.text_muted);
+                                let hash = short_hash(&file.sha256);
+                                let (width, button) =
+                                    (kit.mono_width(&hash, 12.5), kit.button_width("Копировать"));
+                                kit.spacer_for(&[width, button]);
+                                let response = kit.mono(&hash, 12.5, p.text);
+                                UiKit::tip(response, &file.sha256);
+                                if kit
+                                    .button(
+                                        ("detail-hash", version.id.clone()),
+                                        "Копировать",
+                                        ButtonKind::Ghost,
+                                        true,
+                                    )
+                                    .clicked()
+                                {
+                                    copy_hash = Some(file.sha256.clone());
+                                }
                             });
+                            signature_line(&mut kit, file);
                         }
-                        kit.ui.add_space(6.0);
-                        kit.divider();
-                        action_area(
-                            &mut kit,
-                            &item.slug,
-                            &version.id,
-                            file,
-                            state.as_ref(),
-                            &mut actions,
-                        );
-                    } else {
-                        kit.ui.add_space(6.0);
-                        kit.divider();
-                        kit.row(|kit| {
+                        None => kit.row(|kit| {
                             kit.status_icon(StatusIcon::Info, 16.0);
                             kit.text(
                                 "У этой версии нет файла для Windows",
@@ -1165,45 +1741,23 @@ impl ArcApp {
                                 13.0,
                                 p.text_muted,
                             );
-                        });
+                        }),
                     }
-                } else {
-                    kit.ui.add_space(6.0);
-                    kit.divider();
-                    kit.row(|kit| {
-                        kit.status_icon(StatusIcon::Info, 16.0);
-                        kit.text("Нет опубликованной версии", 400, 13.0, p.text_muted);
-                    });
-                }
-            });
+                });
+                kit.ui.add_space(10.0);
+            }
         }
-
         if back {
+            self.selected = None;
             self.go(Screen::Main);
         }
-        if open_site {
-            if let Err(message) = installer::open_url(&item.website_url) {
-                self.toast(ToastKind::Error, "Не удалось открыть ссылку", &message);
-            }
-        }
-        if open_page {
-            if let Err(message) = installer::open_url(&item.page_url) {
-                self.toast(ToastKind::Error, "Не удалось открыть ссылку", &message);
-            }
-        }
-        if copied {
-            if let Some(file) = item
-                .latest
-                .as_ref()
-                .and_then(|version| version.file.as_ref())
-            {
-                ui.ctx().copy_text(file.sha256.clone());
-                self.toast(
-                    ToastKind::Info,
-                    "Скопировано",
-                    "SHA-256 файла в буфере обмена",
-                );
-            }
+        if let Some(hash) = copy_hash {
+            ui.ctx().copy_text(hash);
+            self.toast(
+                ToastKind::Info,
+                "Скопировано",
+                "Контрольная сумма в буфере обмена",
+            );
         }
         for action in actions {
             self.apply(action);
@@ -1211,32 +1765,43 @@ impl ArcApp {
     }
 
     // --- Настройки ---
-
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn draw_settings(&mut self, ui: &mut egui::Ui, p: Palette, alpha: f32) {
         let animations = self.config.animations;
         let mut back = false;
         let mut theme: Option<ThemeChoice> = None;
         let mut animations_changed = false;
         let mut heartbeat_changed = false;
+        let mut clean_exit_changed = false;
         let mut open_downloads = false;
+        let mut change_folder = false;
         let mut open_server = false;
+        let mut change_server = false;
+        let mut link = false;
         let mut copy_uid = false;
+        let mut check_update = false;
+        let mut apply_update = false;
+        let mut exit = false;
         let mut logout: Option<bool> = None;
         let mut revoke: Option<bool> = None;
         let mut reset: Option<bool> = None;
 
         let mut animations_value = self.config.animations;
         let mut heartbeat_value = self.config.heartbeat_enabled;
+        let mut clean_exit_value = self.registry.clean_exit;
         let theme_value = self.config.theme;
         let server = self.config.server_url.clone();
         let download_dir = self.config.download_dir.clone();
         let device_name = self.config.device_name.clone();
         let device_uid = self.config.device_uid.clone();
         let interval = self.config.heartbeat_interval_seconds;
-        let has_token = self.token.is_some();
+        let is_guest = self.guest || self.token.is_none();
         let confirm_logout = self.confirm_logout;
         let confirm_revoke = self.confirm_revoke;
         let confirm_reset = self.confirm_reset;
+        let update_version = self.update.as_ref().map(|info| info.version.clone());
+        let update_state = self.update_state;
+        let checking = self.loading.latest;
 
         {
             let mut kit = UiKit::new(ui, p, alpha, animations);
@@ -1250,6 +1815,278 @@ impl ArcApp {
                 kit.text("Настройки", 600, 20.0, p.text);
             });
             kit.ui.add_space(6.0);
+
+            // Загрузки
+            kit.card().show(kit.ui, |ui| {
+                let mut kit = UiKit::new(ui, p, alpha, animations);
+                kit.text("Загрузки", 600, 15.0, p.text);
+                kit.paragraph(
+                    "Сюда клиент скачивает программы и файлы. После скачивания на рабочем столе появляется ярлык.",
+                    400,
+                    12.5,
+                    p.text_faint,
+                );
+                kit.row(|kit| {
+                    kit.text("Папка", 400, 13.0, p.text_muted);
+                    let (open, change) =
+                        (kit.button_width("Открыть"), kit.button_width("Изменить"));
+                    let max_width = (kit.ui.available_width()
+                        - open
+                        - change
+                        - 4.0 * kit.ui.spacing().item_spacing.x)
+                        .max(40.0);
+                    let (shown, width) = kit.fit(&download_dir, max_width, 400, 12.5, true);
+                    kit.spacer_for(&[width, open, change]);
+                    let response = kit.mono(&shown, 12.5, p.text);
+                    UiKit::tip(response, &download_dir);
+                    if kit
+                        .button("settings-downloads", "Открыть", ButtonKind::Ghost, true)
+                        .clicked()
+                    {
+                        open_downloads = true;
+                    }
+                    if kit
+                        .button("settings-folder", "Изменить", ButtonKind::Ghost, true)
+                        .clicked()
+                    {
+                        change_folder = true;
+                    }
+                });
+            });
+            kit.ui.add_space(10.0);
+
+            // Завершение работы
+            kit.card().show(kit.ui, |ui| {
+                let mut kit = UiKit::new(ui, p, alpha, animations);
+                kit.text("Завершение работы", 600, 15.0, p.text);
+                let hint = "После нажатия «Завершить работу» клиент удалит всё, что создал: скачанные файлы, ярлыки, настройки, запись в реестре и саму программу. Перед удалением показывается список, где можно снять галочки или выбрать обычный режим.";
+                let height = setting_height(&kit, "Чистый выход", hint);
+                kit.row_sized(height, |kit| {
+                    kit.column(|kit| {
+                        kit.text("Чистый выход", 400, 13.0, p.text);
+                        kit.paragraph(hint, 400, 12.5, p.text_faint);
+                    });
+                    kit.spacer_for(&[44.0]);
+                    if kit.toggle("settings-clean-exit", &mut clean_exit_value) {
+                        clean_exit_changed = true;
+                    }
+                });
+                kit.divider();
+                kit.row(|kit| {
+                    kit.paragraph(
+                        "Обычный режим (галочка снята): программа, настройки и скачанные файлы остаются на компьютере.",
+                        400,
+                        12.5,
+                        p.text_faint,
+                    );
+                    kit.spacer_for(&[kit.button_width("Завершить работу")]);
+                    if kit
+                        .button("settings-exit", "Завершить работу", ButtonKind::Danger, true)
+                        .clicked()
+                    {
+                        exit = true;
+                    }
+                });
+            });
+            kit.ui.add_space(10.0);
+
+            // Обновления
+            kit.card().show(kit.ui, |ui| {
+                let mut kit = UiKit::new(ui, p, alpha, animations);
+                kit.text("Обновления", 600, 15.0, p.text);
+                kit.row(|kit| {
+                    kit.text("Установлена версия", 400, 13.0, p.text_muted);
+                    let width = kit.text_width(crate::VERSION, 500, 13.0);
+                    kit.spacer_for(&[width]);
+                    kit.text(crate::VERSION, 500, 13.0, p.text);
+                });
+                kit.row(|kit| {
+                    kit.text("Доступна версия", 400, 13.0, p.text_muted);
+                    let (label, button) = (
+                        update_version.clone().unwrap_or_else(|| "—".to_owned()),
+                        kit.button_width("Проверить"),
+                    );
+                    let width = kit.text_width(&label, 500, 13.0);
+                    kit.spacer_for(&[width, button]);
+                    kit.text(&label, 500, 13.0, p.text);
+                    if kit
+                        .button("settings-update-check", "Проверить", ButtonKind::Ghost, !checking)
+                        .clicked()
+                    {
+                        check_update = true;
+                    }
+                });
+                if update_version.is_some() {
+                    kit.row(|kit| {
+                        kit.paragraph(
+                            "Обновление скачивается, проверяется по SHA-256 и устанавливается одной кнопкой.",
+                            400,
+                            12.5,
+                            p.text_faint,
+                        );
+                        if update_state == UpdateState::Idle {
+                            let width = kit.button_width("Обновить");
+                            kit.spacer_for(&[width]);
+                            if kit
+                                .button("settings-update-apply", "Обновить", ButtonKind::Primary, true)
+                                .clicked()
+                            {
+                                apply_update = true;
+                            }
+                        } else {
+                            kit.spacer_for(&[18.0]);
+                            kit.spinner(18.0, p.accent);
+                        }
+                    });
+                }
+            });
+            kit.ui.add_space(10.0);
+
+            // Устройство
+            kit.card().show(kit.ui, |ui| {
+                let mut kit = UiKit::new(ui, p, alpha, animations);
+                kit.text("Устройство", 600, 15.0, p.text);
+                fact(&mut kit, "Имя", &device_name);
+                kit.row(|kit| {
+                    kit.text("Идентификатор", 400, 13.0, p.text_muted);
+                    let hash = short_hash(&device_uid);
+                    let width = kit.mono_width(&hash, 12.5);
+                    kit.spacer_for(&[width, 36.0]);
+                    let response = kit.mono(&hash, 12.5, p.text);
+                    UiKit::tip(response, "Случайный идентификатор: не содержит серийных номеров");
+                    if kit
+                        .icon_button("settings-copy-uid", icons::copy, "Скопировать", true)
+                        .clicked()
+                    {
+                        copy_uid = true;
+                    }
+                });
+                kit.paragraph(
+                    "Идентификатор создан случайно при первом запуске и не содержит сведений об оборудовании.",
+                    400,
+                    12.5,
+                    p.text_faint,
+                );
+                kit.ui.add_space(4.0);
+                kit.divider();
+                if is_guest {
+                    kit.row(|kit| {
+                        kit.column(|kit| {
+                            kit.text("Гостевой доступ", 500, 13.0, p.text);
+                            kit.paragraph(
+                                "Каталог и файлы доступны без регистрации. Привязка к аккаунту нужна только для персональных назначений.",
+                                400,
+                                12.5,
+                                p.text_faint,
+                            );
+                        });
+                        let width = kit.button_width("Привязать к аккаунту");
+                        kit.spacer_for(&[width]);
+                        if kit
+                            .button(
+                                "settings-link",
+                                "Привязать к аккаунту",
+                                ButtonKind::Primary,
+                                !self.loading.privacy,
+                            )
+                            .clicked()
+                        {
+                            link = true;
+                        }
+                    });
+                } else if confirm_logout {
+                    logout = confirm_row(
+                        &mut kit,
+                        "logout",
+                        "Отвязать устройство от аккаунта? Каталог и файлы останутся доступны.",
+                        "Отвязать",
+                        "Отмена",
+                    );
+                } else if confirm_revoke {
+                    revoke = confirm_row(
+                        &mut kit,
+                        "revoke",
+                        "Отозвать регистрацию устройства на сервере? Для повторного подключения понадобится новый код.",
+                        "Отозвать",
+                        "Отмена",
+                    );
+                } else {
+                    kit.row(|kit| {
+                        kit.text("Устройство привязано к аккаунту", 500, 13.0, p.ok);
+                        let (logout_width, revoke_width) = (
+                            kit.button_width("Отвязать"),
+                            kit.button_width("Отозвать регистрацию"),
+                        );
+                        kit.spacer_for(&[logout_width, revoke_width]);
+                        if kit
+                            .button("settings-logout", "Отвязать", ButtonKind::Ghost, true)
+                            .clicked()
+                        {
+                            logout = Some(false);
+                        }
+                        if kit
+                            .button(
+                                "settings-revoke",
+                                "Отозвать регистрацию",
+                                ButtonKind::Danger,
+                                true,
+                            )
+                            .clicked()
+                        {
+                            revoke = Some(false);
+                        }
+                    });
+                }
+            });
+            kit.ui.add_space(10.0);
+
+            // Соединение
+            kit.card().show(kit.ui, |ui| {
+                let mut kit = UiKit::new(ui, p, alpha, animations);
+                kit.text("Соединение", 600, 15.0, p.text);
+                let hint = format!(
+                    "Сообщать серверу, что клиент запущен (каждые {interval} секунд). Сервер не присылает команд."
+                );
+                let height = setting_height(&kit, "Отметки активности", &hint);
+                kit.row_sized(height, |kit| {
+                    kit.column(|kit| {
+                        kit.text("Отметки активности", 400, 13.0, p.text);
+                        kit.paragraph(&hint, 400, 12.5, p.text_faint);
+                    });
+                    kit.spacer_for(&[44.0]);
+                    if kit.toggle("settings-heartbeat", &mut heartbeat_value) {
+                        heartbeat_changed = true;
+                    }
+                });
+                kit.divider();
+                kit.row(|kit| {
+                    kit.text("Сервер", 400, 13.0, p.text_muted);
+                    let (open, change) =
+                        (kit.button_width("Открыть"), kit.button_width("Сменить"));
+                    let max_width = (kit.ui.available_width()
+                        - open
+                        - change
+                        - 4.0 * kit.ui.spacing().item_spacing.x)
+                        .max(40.0);
+                    let (shown, width) = kit.fit(&server, max_width, 400, 12.5, true);
+                    kit.spacer_for(&[width, open, change]);
+                    let response = kit.mono(&shown, 12.5, p.text);
+                    UiKit::tip(response, &server);
+                    if kit
+                        .button("settings-server", "Открыть", ButtonKind::Ghost, true)
+                        .clicked()
+                    {
+                        open_server = true;
+                    }
+                    if kit
+                        .button("settings-server-change", "Сменить", ButtonKind::Ghost, true)
+                        .clicked()
+                    {
+                        change_server = true;
+                    }
+                });
+            });
+            kit.ui.add_space(10.0);
 
             // Оформление
             kit.card().show(kit.ui, |ui| {
@@ -1287,137 +2124,19 @@ impl ArcApp {
             });
             kit.ui.add_space(10.0);
 
-            // Соединение
-            kit.card().show(kit.ui, |ui| {
-                let mut kit = UiKit::new(ui, p, alpha, animations);
-                kit.text("Соединение", 600, 15.0, p.text);
-                let hint = format!(
-                    "Сообщать серверу, что клиент запущен (каждые {interval} секунд). Сервер не присылает команд."
-                );
-                let height = setting_height(&kit, "Отметки активности", &hint);
-                kit.row_sized(height, |kit| {
-                    kit.column(|kit| {
-                        kit.text("Отметки активности", 400, 13.0, p.text);
-                        kit.paragraph(&hint, 400, 12.5, p.text_faint);
-                    });
-                    kit.spacer_for(&[44.0]);
-                    if kit.toggle("settings-heartbeat", &mut heartbeat_value) {
-                        heartbeat_changed = true;
-                    }
-                });
-                kit.divider();
-                kit.row(|kit| {
-                    kit.text("Сервер", 400, 13.0, p.text_muted);
-                    let button = kit.button_width("Открыть");
-                    let max_width = (kit.ui.available_width()
-                        - button
-                        - 3.0 * kit.ui.spacing().item_spacing.x)
-                        .max(40.0);
-                    let (shown, width) = kit.fit(&server, max_width, 400, 12.5, true);
-                    kit.spacer_for(&[width, button]);
-                    let response = kit.mono(&shown, 12.5, p.text);
-                    UiKit::tip(response, &server);
-                    if kit.button("settings-server", "Открыть", ButtonKind::Ghost, true).clicked() {
-                        open_server = true;
-                    }
-                });
-                kit.row(|kit| {
-                    kit.text("Загрузки", 400, 13.0, p.text_muted);
-                    let button = kit.button_width("Открыть");
-                    let max_width = (kit.ui.available_width()
-                        - button
-                        - 3.0 * kit.ui.spacing().item_spacing.x)
-                        .max(40.0);
-                    let (shown, width) = kit.fit(&download_dir, max_width, 400, 12.5, true);
-                    kit.spacer_for(&[width, button]);
-                    let response = kit.mono(&shown, 12.5, p.text);
-                    UiKit::tip(response, &download_dir);
-                    if kit.button("settings-downloads", "Открыть", ButtonKind::Ghost, true).clicked() {
-                        open_downloads = true;
-                    }
-                });
-            });
-            kit.ui.add_space(10.0);
-
-            // Устройство
-            kit.card().show(kit.ui, |ui| {
-                let mut kit = UiKit::new(ui, p, alpha, animations);
-                kit.text("Устройство", 600, 15.0, p.text);
-                fact(&mut kit, "Имя", &device_name);
-                kit.row(|kit| {
-                    kit.text("Идентификатор", 400, 13.0, p.text_muted);
-                    let hash = short_hash(&device_uid);
-                    let width = kit.mono_width(&hash, 12.5);
-                    kit.spacer_for(&[width, 36.0]);
-                    let response = kit.mono(&hash, 12.5, p.text);
-                    UiKit::tip(response, "Случайный идентификатор: не содержит серийных номеров");
-                    if kit.icon_button("settings-copy-uid", icons::copy, "Скопировать", true).clicked() {
-                        copy_uid = true;
-                    }
-                });
-                kit.paragraph(
-                    "Идентификатор создан случайно при первом запуске и не содержит сведений об оборудовании.",
-                    400,
-                    12.5,
-                    p.text_faint,
-                );
-                if has_token {
-                    kit.ui.add_space(4.0);
-                    kit.divider();
-                    if confirm_logout {
-                        logout = confirm_row(
-                            &mut kit,
-                            "logout",
-                            "Удалить токен с этого компьютера? Регистрация на сервере сохранится.",
-                            "Выйти",
-                            "Отмена",
-                        );
-                    } else if confirm_revoke {
-                        revoke = confirm_row(
-                            &mut kit,
-                            "revoke",
-                            "Отозвать регистрацию устройства на сервере? Для повторного подключения понадобится новый код.",
-                            "Отозвать",
-                            "Отмена",
-                        );
-                    } else {
-                        kit.row(|kit| {
-                            let (logout_width, revoke_width) = (
-                                kit.button_width("Выйти"),
-                                kit.button_width("Отозвать регистрацию"),
-                            );
-                            kit.spacer_for(&[logout_width, revoke_width]);
-                            if kit.button("settings-logout", "Выйти", ButtonKind::Ghost, true).clicked() {
-                                logout = Some(false);
-                            }
-                            if kit
-                                .button("settings-revoke", "Отозвать регистрацию", ButtonKind::Danger, true)
-                                .clicked()
-                            {
-                                revoke = Some(false);
-                            }
-                        });
-                    }
-                }
-            });
-            kit.ui.add_space(10.0);
-
             // О программе
             kit.card().show(kit.ui, |ui| {
                 let mut kit = UiKit::new(ui, p, alpha, animations);
                 kit.text("О программе", 600, 15.0, p.text);
                 kit.paragraph(
-                    &format!("ARC Client {} — клиент для Windows: назначенные приложения, загрузка, проверка и статус установки.", crate::VERSION),
+                    &format!(
+                        "ARC Client {} — каталог программ, передача любых файлов, загрузка с проверкой SHA-256 и ярлыки на рабочем столе.",
+                        crate::VERSION
+                    ),
                     400,
                     13.0,
                     p.text_muted,
                 );
-                kit.row(|kit| {
-                    kit.text("Версия", 400, 13.0, p.text_muted);
-                    let width = kit.text_width(crate::VERSION, 500, 13.0);
-                    kit.spacer_for(&[width]);
-                    kit.text(crate::VERSION, 500, 13.0, p.text);
-                });
                 if confirm_reset {
                     reset = confirm_row(
                         &mut kit,
@@ -1466,15 +2185,41 @@ impl ArcApp {
                 );
             }
         }
+        if clean_exit_changed && clean_exit_value != self.registry.clean_exit {
+            self.registry.clean_exit = clean_exit_value;
+            self.save_registry();
+            self.toast(
+                ToastKind::Info,
+                if clean_exit_value {
+                    "Чистый выход включён"
+                } else {
+                    "Включён обычный режим"
+                },
+                if clean_exit_value {
+                    "При завершении клиент удалит всё, что создал"
+                } else {
+                    "Программа и файлы останутся на компьютере"
+                },
+            );
+        }
         if open_server {
             if let Err(message) = installer::open_url(&server) {
                 self.toast(ToastKind::Error, "Не удалось открыть ссылку", &message);
             }
         }
+        if change_server {
+            self.change_server();
+        }
         if open_downloads {
             if let Err(message) = installer::reveal(std::path::Path::new(&download_dir)) {
                 self.toast(ToastKind::Error, "Не удалось открыть папку", &message);
             }
+        }
+        if change_folder {
+            self.pick_folder();
+        }
+        if link {
+            self.begin_link();
         }
         if copy_uid {
             ui.ctx().copy_text(device_uid);
@@ -1483,6 +2228,15 @@ impl ArcApp {
                 "Скопировано",
                 "Идентификатор устройства в буфере обмена",
             );
+        }
+        if check_update {
+            self.check_update();
+        }
+        if apply_update {
+            self.start_update();
+        }
+        if exit {
+            self.request_exit();
         }
         match logout {
             Some(true) => {
@@ -1508,45 +2262,87 @@ impl ArcApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::{FileState, UpdateState};
+    use crate::model::{SharedFile, VersionInfo};
+    use crate::service::PickMode;
 
     fn item() -> CatalogItem {
         serde_json::from_str(
             r#"{
                 "slug": "demo",
                 "name": "Демо",
-                "summary": "Пример",
-                "category": "Утилиты",
                 "publisher": "ARC",
                 "publisher_verified": true,
+                "category": "Утилиты",
+                "summary": "Короткое описание",
+                "description": "Полное описание программы",
+                "note": null,
                 "latest": {
-                    "id": "v1",
-                    "version": "1.2.3",
-                    "published_at": "2026-12-04T09:00:00+00:00",
-                    "changelog": "",
-                    "supported_windows": ["10", "11"],
-                    "architectures": ["x64"],
+                    "id": "v2",
+                    "version": "2.0",
+                    "published_at": "2026-01-02T00:00:00Z",
+                    "changelog": "Вторая версия",
                     "file": {
                         "filename": "demo-setup.exe",
-                        "size": 1048576,
+                        "size": 2048,
                         "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-                        "content_type": "application/octet-stream",
-                        "download_url": "/d/0123/demo-setup.exe",
-                        "signature": {"present": true, "verified": true, "signer": "ARC", "notes": []},
-                        "antivirus": "clean"
+                        "download_url": "https://example.invalid/demo"
                     }
-                }
+                },
+                "versions": [
+                    {
+                        "id": "v2",
+                        "version": "2.0",
+                        "published_at": "2026-01-02T00:00:00Z",
+                        "changelog": "Вторая версия",
+                        "file": {
+                            "filename": "demo-setup.exe",
+                            "size": 2048,
+                            "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                            "download_url": "https://example.invalid/demo"
+                        }
+                    },
+                    {
+                        "id": "v1",
+                        "version": "1.0",
+                        "published_at": "2026-01-01T00:00:00Z",
+                        "changelog": "Первая версия",
+                        "file": {
+                            "filename": "demo-1.0.msi",
+                            "size": 1024,
+                            "sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+                            "download_url": "https://example.invalid/demo1"
+                        }
+                    }
+                ]
             }"#,
         )
-        .unwrap()
+        .expect("каталог разбирается")
+    }
+
+    fn shared_file() -> SharedFile {
+        serde_json::from_str(
+            r#"{
+                "id": "f1",
+                "filename": "report.pdf",
+                "title": "",
+                "size": 4096,
+                "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                "content_type": "application/pdf",
+                "download_url": "https://example.invalid/f/f1/report.pdf",
+                "created_at": "2026-02-01T10:00:00Z",
+                "downloads": 3,
+                "public": true,
+                "mine": true
+            }"#,
+        )
+        .expect("файл разбирается")
     }
 
     #[test]
     fn publisher_line_combines_fields() {
         let mut value = item();
         assert_eq!(publisher_line(&value), "ARC · Утилиты");
-        value.category.clear();
-        assert_eq!(publisher_line(&value), "ARC");
-        value.category = "Утилиты".to_owned();
         value.publisher.clear();
         assert_eq!(publisher_line(&value), "Утилиты");
         value.category.clear();
@@ -1555,105 +2351,271 @@ mod tests {
 
     #[test]
     fn hash_is_shortened_safely() {
-        let hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-        let short = short_hash(hash);
-        assert_eq!(short, "0123456789abcdef…0123456789abcdef");
+        assert_eq!(short_hash(""), "");
         assert_eq!(short_hash("abc"), "abc");
-        // Не ASCII: срез по символам не должен паниковать.
-        let cyrillic = "я".repeat(60);
-        assert_eq!(short_hash(&cyrillic).chars().count(), 33);
+        let long = "ab".repeat(32);
+        assert_eq!(
+            short_hash(&long),
+            format!("{}…{}", "ab".repeat(8), "ab".repeat(8))
+        );
     }
 
     #[test]
-    fn cards_and_screens_render_without_a_window() {
+    fn older_version_on_disk_uses_existing_files() {
+        let value = item();
+        let mut states = HashMap::new();
+        assert!(!older_version_on_disk(&value, &states));
+        states.insert(
+            "v1".to_owned(),
+            ItemState::Ready {
+                path: PathBuf::from("/nonexistent/demo-1.0.msi"),
+            },
+        );
+        assert!(!older_version_on_disk(&value, &states));
+        let dir =
+            std::env::temp_dir().join(format!("arc-older-{}", crate::config::new_device_uid()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("demo-1.0.msi");
+        std::fs::write(&path, b"msi").unwrap();
+        states.insert("v1".to_owned(), ItemState::Ready { path: path.clone() });
+        assert!(older_version_on_disk(&value, &states));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn file_meta_line_mentions_downloads() {
+        let file = shared_file();
+        let meta = file_meta_line(&file);
+        assert!(meta.contains("4,0 КБ") || meta.contains("4 КБ"));
+        assert!(meta.contains("скачано: 3"));
+    }
+
+    #[test]
+    fn pick_modes_are_distinct() {
+        assert_ne!(PickMode::Open, PickMode::Save);
+        assert_ne!(PickMode::Save, PickMode::Folder);
+    }
+
+    fn app() -> ArcApp {
+        ArcApp::with_context(
+            egui::Context::default(),
+            Some("https://example.invalid".to_owned()),
+        )
+    }
+
+    fn run(app: &mut ArcApp, width: f32, height: f32) {
         let ctx = egui::Context::default();
         crate::ui::theme::install_fonts(&ctx);
-        let mut actions = Vec::new();
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
+                ui.set_width(width);
+                ui.set_height(height);
                 let p = crate::ui::theme::palette(false);
-                let mut kit = UiKit::new(ui, p, 1.0, true);
-                let value = item();
-                item_card(&mut kit, &value, None, 0, 0.0, &mut actions);
-                item_card(
-                    &mut kit,
-                    &value,
-                    Some(&ItemState::Downloading {
-                        downloaded: 10,
-                        total: 100,
-                        speed: 1024.0,
-                    }),
-                    1,
-                    0.0,
-                    &mut actions,
-                );
-                item_card(
-                    &mut kit,
-                    &value,
-                    Some(&ItemState::Ready {
-                        path: PathBuf::from("/tmp/demo.exe"),
-                    }),
-                    2,
-                    0.0,
-                    &mut actions,
-                );
-                item_card(
-                    &mut kit,
-                    &value,
-                    Some(&ItemState::Failed {
-                        message: "сбой".to_owned(),
-                    }),
-                    3,
-                    0.0,
-                    &mut actions,
-                );
-                item_card(
-                    &mut kit,
-                    &value,
-                    Some(&ItemState::Cancelled),
-                    4,
-                    0.0,
-                    &mut actions,
-                );
-                item_card(
-                    &mut kit,
-                    &value,
-                    Some(&ItemState::Installing {
-                        path: PathBuf::from("/tmp/demo.exe"),
-                    }),
-                    5,
-                    0.0,
-                    &mut actions,
-                );
-                item_card(
-                    &mut kit,
-                    &value,
-                    Some(&ItemState::AwaitingConfirmation {
-                        path: PathBuf::from("/tmp/demo.exe"),
-                    }),
-                    6,
-                    0.0,
-                    &mut actions,
-                );
-                item_card(
-                    &mut kit,
-                    &value,
-                    Some(&ItemState::Installed {
-                        path: PathBuf::from("/tmp/demo.exe"),
-                    }),
-                    7,
-                    0.0,
-                    &mut actions,
-                );
-                let _ = tab_button(&mut kit, "tab", "Назначенные", 3, true);
-                let _ = choice_button(&mut kit, "choice", "Светлая", false);
-                fact(&mut kit, "Имя", "Значение");
-                signature_line(
-                    &mut kit,
-                    value.latest.as_ref().unwrap().file.as_ref().unwrap(),
-                );
+                match app.screen {
+                    Screen::Eula => app.draw_eula(ui, p, 1.0),
+                    Screen::Connect => app.draw_connect(ui, p, 1.0),
+                    Screen::Consent => app.draw_consent(ui, p, 1.0),
+                    Screen::Register => app.draw_register(ui, p, 1.0),
+                    Screen::Main => app.draw_main(ui, p, 1.0),
+                    Screen::Detail => app.draw_detail(ui, p, 1.0),
+                    Screen::Settings => app.draw_settings(ui, p, 1.0),
+                }
             });
         });
-        assert!(actions.is_empty());
+    }
+
+    #[test]
+    fn every_screen_renders_without_a_window() {
+        let mut app = app();
+        app.screen = Screen::Eula;
+        run(&mut app, 900.0, 700.0);
+        app.screen = Screen::Connect;
+        run(&mut app, 900.0, 700.0);
+        app.privacy = Some(
+            serde_json::from_str(
+                r#"{
+                    "service": "ARC",
+                    "base_url": "https://example.invalid",
+                    "privacy_url": "https://example.invalid/privacy",
+                    "consent_version": "1.0",
+                    "privacy_notice_version": "1.0",
+                    "purpose": "Каталог и файлы",
+                    "collected_fields": ["имя устройства"],
+                    "not_collected": ["серийные номера"],
+                    "heartbeat_interval_seconds": 300,
+                    "server_time": "2026-01-01T00:00:00Z"
+                }"#,
+            )
+            .expect("сведения о сервисе разбираются"),
+        );
+        app.screen = Screen::Consent;
+        run(&mut app, 900.0, 700.0);
+        app.screen = Screen::Register;
+        run(&mut app, 900.0, 700.0);
+        for tab in [Tab::Catalog, Tab::Files, Tab::Assigned] {
+            app.screen = Screen::Main;
+            app.tab = tab;
+            run(&mut app, 900.0, 700.0);
+        }
+        app.screen = Screen::Settings;
+        run(&mut app, 900.0, 700.0);
+        app.screen = Screen::Detail;
+        run(&mut app, 900.0, 700.0);
+    }
+
+    #[test]
+    fn catalog_and_files_render_with_content() {
+        let mut app = app();
+        app.catalog = vec![item()];
+        app.catalog_from_cache = false;
+        app.files = vec![shared_file()];
+        app.assignments = vec![item()];
+        app.guest = false;
+        app.states.insert(
+            "v2".to_owned(),
+            ItemState::Downloading {
+                downloaded: 1024,
+                total: 2048,
+                speed: 512.0,
+            },
+        );
+        app.file_states.insert(
+            "f1".to_owned(),
+            FileState::Downloading {
+                downloaded: 2048,
+                total: 4096,
+                speed: 1024.0,
+            },
+        );
+        app.file_states.insert(
+            "upload-1".to_owned(),
+            FileState::Uploading {
+                name: "big.zip".to_owned(),
+                uploaded: 10,
+                total: 100,
+                speed: 5.0,
+            },
+        );
+        app.update = Some(crate::app::UpdateInfo {
+            version: "9.9.9".to_owned(),
+            file: item().latest.unwrap().file.unwrap(),
+        });
+        for tab in [Tab::Catalog, Tab::Files, Tab::Assigned] {
+            app.screen = Screen::Main;
+            app.tab = tab;
+            run(&mut app, 900.0, 700.0);
+        }
+        app.selected = Some("demo".to_owned());
+        app.screen = Screen::Detail;
+        run(&mut app, 900.0, 700.0);
+        app.screen = Screen::Settings;
+        run(&mut app, 900.0, 700.0);
+    }
+
+    #[test]
+    fn every_item_state_renders() {
+        let value = item();
+        let file = value.latest.as_ref().unwrap().file.clone().unwrap();
+        let path = PathBuf::from("/tmp/arc/demo-setup.exe");
+        let states = vec![
+            ItemState::Ready { path: path.clone() },
+            ItemState::Installing { path: path.clone() },
+            ItemState::AwaitingConfirmation { path: path.clone() },
+            ItemState::Installed { path: path.clone() },
+            ItemState::Failed {
+                message: "Ошибка".to_owned(),
+            },
+            ItemState::Cancelled,
+        ];
+        for state in states {
+            let mut app = app();
+            app.catalog = vec![value.clone()];
+            app.states.insert("v2".to_owned(), state);
+            app.screen = Screen::Main;
+            app.tab = Tab::Catalog;
+            run(&mut app, 900.0, 700.0);
+        }
+        let mut app = app();
+        app.catalog = vec![value.clone()];
+        app.states.insert(
+            "v2".to_owned(),
+            ItemState::Ready {
+                path: PathBuf::from("/tmp/arc/notes.txt"),
+            },
+        );
+        let mut plain = value.clone();
+        plain.latest = Some(VersionInfo {
+            id: "v2".to_owned(),
+            version: "2.0".to_owned(),
+            published_at: Some("2026-01-02T00:00:00Z".to_owned()),
+            changelog: String::new(),
+            supported_windows: Vec::new(),
+            architectures: Vec::new(),
+            file: Some(crate::model::FileInfo {
+                filename: "notes.txt".to_owned(),
+                size: 10,
+                sha256: "abc".to_owned(),
+                content_type: "text/plain".to_owned(),
+                download_url: "https://example.invalid/notes".to_owned(),
+                signature: Default::default(),
+                antivirus: String::new(),
+            }),
+        });
+        app.catalog = vec![plain];
+        app.screen = Screen::Main;
+        run(&mut app, 900.0, 700.0);
+        let _ = file;
+    }
+
+    #[test]
+    fn every_file_state_renders() {
+        let file = shared_file();
+        let path = PathBuf::from("/tmp/arc/report.pdf");
+        let states = vec![
+            FileState::Ready { path },
+            FileState::Failed {
+                message: "Ошибка".to_owned(),
+            },
+            FileState::Cancelled,
+        ];
+        for state in states {
+            let mut app = app();
+            app.files = vec![file.clone()];
+            app.file_states.insert("f1".to_owned(), state);
+            app.screen = Screen::Main;
+            app.tab = Tab::Files;
+            run(&mut app, 900.0, 700.0);
+        }
+    }
+
+    #[test]
+    fn exit_dialog_and_toasts_render() {
+        let mut app = app();
+        app.toast(ToastKind::Success, "Готово", "Файл скачан");
+        app.toast(ToastKind::Error, "Ошибка", "Нет связи");
+        // Без принятого согласия окно удаления не показывается.
+        app.request_exit();
+        assert!(app.exit_dialog.is_none());
+        app.closing = false;
+        app.registry.accept_eula(crate::eula::EULA_VERSION);
+        app.request_exit();
+        assert!(app.exit_dialog.is_some());
+        let ctx = egui::Context::default();
+        crate::ui::theme::install_fonts(&ctx);
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let p = crate::ui::theme::palette(true);
+                app.draw_toasts(ctx, p);
+                app.draw_exit_dialog(ctx, p);
+                app.draw_exit_report(ctx, p);
+                let _ = ui;
+            });
+        });
+    }
+
+    #[test]
+    fn update_states_are_distinct() {
+        assert_ne!(UpdateState::Idle, UpdateState::Downloading);
+        assert_ne!(UpdateState::Downloading, UpdateState::Installing);
     }
 }

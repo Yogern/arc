@@ -396,7 +396,7 @@ def test_settings_page_renders_every_definition(admin, client, store, db):
         if defn.kind == "choice":
             for code, _label in defn.choices:
                 assert f'value="{code}"' in page.text
-    assert len(store.definitions) == 19
+    assert len(store.definitions) == 20
 
 
 def test_settings_save_persists_and_validates(admin, client, store, db):

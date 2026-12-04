@@ -172,13 +172,23 @@ def cmd_check_config(_args: argparse.Namespace) -> int:
     print(f"  База данных:      {'SQLite' if settings.is_sqlite else 'PostgreSQL'}")
     print(f"  Хранилище:        {settings.storage_dir}")
     print(f"  Квота хранилища:  {settings.storage_quota_mb} МБ")
-    print(f"  Лимит загрузки:   {settings.max_upload_mb} МБ")
+    print(
+        "  Лимит загрузки:   "
+        + ("без предела" if settings.max_upload_mb == 0 else f"{settings.max_upload_mb} МБ")
+    )
     print(f"  Антивирус:        {'подключён' if settings.av_configured else 'не подключён'}")
     print(f"  Сборка CI:        {'подключена' if settings.ci_configured else 'не подключена'}")
     print(f"  Google Drive:     {'настроен' if settings.google_configured else 'не настроен'}")
     print(f"  Почта SMTP:       {'настроена' if settings.smtp_configured else 'не настроена'}")
     print(f"  Шифрование копий: {'да' if settings.backup_key_bytes else 'нет'}")
     print(f"  Пользователей:    {users} (владельцев: {owners})")
+    return 0
+
+
+def cmd_console(_args: argparse.Namespace) -> int:
+    from arc.console import Console
+
+    Console().run()
     return 0
 
 
@@ -201,6 +211,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     check = sub.add_parser("check-config", help="Проверить конфигурацию и показать состояние интеграций")
     check.set_defaults(func=cmd_check_config)
+
+    console = sub.add_parser("console", help="Интерактивная консоль управления (help — список команд)")
+    console.set_defaults(func=cmd_console)
     return parser
 
 

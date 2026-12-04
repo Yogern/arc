@@ -18,14 +18,13 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import os
-import re
 import shutil
 import time
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+FORBIDDEN_FILENAME_CHARS = '<>:"/\\|?*\0'
 MAX_FILENAME_LENGTH = 120
 _HASH_CHUNK = 1024 * 1024
 
@@ -59,10 +58,19 @@ class Usage:
 
 
 def sanitize_filename(name: str, fallback: str = "file") -> str:
-    """Очищает имя файла: без каталогов, управляющих символов и опасных расширений."""
+    """Очищает имя файла: без каталогов, управляющих символов и опасных расширений.
+
+    Буквы любых алфавитов (кириллица, пробелы, скобки) сохраняются: имена файлов
+    пользователей не должны превращаться в «_». Убираются только символы, которые
+    нельзя использовать в имени файла Windows, и управляющие символы.
+    """
     name = (name or "").replace("\\", "/").split("/")[-1]
     name = unicodedata.normalize("NFKC", name)
-    name = SAFE_FILENAME_RE.sub("_", name).strip("._")
+    name = "".join(
+        "_" if (ch in FORBIDDEN_FILENAME_CHARS or unicodedata.category(ch).startswith("C")) else ch
+        for ch in name
+    )
+    name = name.strip().strip("._")
     if not name or name in {".", ".."}:
         name = fallback
     if len(name) > MAX_FILENAME_LENGTH:
@@ -139,7 +147,7 @@ class Storage:
         self.root = self.root.resolve()
         self.quota_bytes = quota_bytes
         self._usage_cache: tuple[float, Usage] | None = None
-        for name in ("quarantine", "public", "assets", "sources", "backups", "tmp"):
+        for name in ("quarantine", "public", "assets", "sources", "backups", "files", "tmp"):
             (self.root / name).mkdir(exist_ok=True)
         for name in ("quarantine", "sources", "backups", "tmp"):
             with contextlib.suppress(OSError):
@@ -182,6 +190,10 @@ class Storage:
     @staticmethod
     def key_for_source(artifact_id: str) -> str:
         return f"sources/{artifact_id}"
+
+    @staticmethod
+    def key_for_file(file_id: str) -> str:
+        return f"files/{file_id}"
 
     @staticmethod
     def key_for_backup(backup_id: str, filename: str) -> str:
