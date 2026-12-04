@@ -28,7 +28,6 @@ pub fn desktop_dir() -> Option<PathBuf> {
 
 #[cfg(windows)]
 fn windows_desktop() -> Option<PathBuf> {
-    use windows::core::PWSTR;
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::System::Com::{CoTaskMemFree, CoUninitialize};
     use windows::Win32::UI::Shell::{FOLDERID_Desktop, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
@@ -157,7 +156,7 @@ fn windows_link(
 ) -> Result<(), String> {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
-    use windows::core::{Interface, GUID, PCWSTR};
+    use windows::core::{ComInterface, GUID, PCWSTR};
     use windows::Win32::Foundation::TRUE;
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,

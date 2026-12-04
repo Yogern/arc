@@ -5,6 +5,7 @@
 //! напрямую через Win32 API. На других системах (и в тестах) используется файл
 //! `registry.json` в папке настроек — поведение клиента от этого не меняется.
 
+#[cfg(not(windows))]
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
