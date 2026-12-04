@@ -319,6 +319,34 @@ def handle_prune_ip(ctx: WorkerContext, db: Session, job: Job) -> dict[str, Any]
     return {"audit_rows": audit_result.rowcount or 0, "sessions": sessions_result.rowcount or 0}
 
 
+def stale_builds(db: Session, now, hours: int) -> list[BuildJob]:  # type: ignore[no-untyped-def]
+    """Сборки, которые сборщик так и не завершил: переводит в «неудачно» и снимает токены.
+
+    Без этого сборка, о которой сборщик не сообщил (он выключен, потерял сеть
+    или был переустановлен), висела бы в статусе «собирается» бесконечно.
+    """
+    cutoff = now - timedelta(hours=hours)
+    builds = list(
+        db.execute(
+            select(BuildJob).where(
+                BuildJob.status == BuildStatus.BUILDING.value,
+                BuildJob.started_at.is_not(None),
+                BuildJob.started_at < cutoff,
+            )
+        ).scalars()
+    )
+    for build in builds:
+        build.status = BuildStatus.FAILED.value
+        build.finished_at = now
+        build.ci_message = f"Сборщик не ответил в течение {hours} ч"
+        build.callback_token_hash = None
+        build.source_token_hash = None
+        build.source_token_expires_at = None
+        if build.source_artifact_id:
+            enqueue(db, JobKind.CLEANUP_SOURCE.value, {"artifact_id": build.source_artifact_id})
+    return builds
+
+
 def cleanup_expired(db: Session, now) -> dict[str, int]:  # type: ignore[no-untyped-def]
     """Удаляет записи, которые больше не нужны: сессии, коды регистрации, корзины rate limit.
 
@@ -474,6 +502,16 @@ class Worker:
                 changed = True
                 if any(removed.values()):
                     logger.info("Очистка устаревших записей: %s", removed)
+
+            for build in stale_builds(db, now, self.settings.ci_build_timeout_hours):
+                audit_record(
+                    db,
+                    action="build.timed_out",
+                    entity_type="build",
+                    entity_id=build.id,
+                    details={"hours": self.settings.ci_build_timeout_hours},
+                )
+                logger.warning("Сборка %s не получила ответа от сборщика и помечена неудачной", build.id)
 
             if changed:
                 if row is None:

@@ -181,6 +181,70 @@ def test_ci_callback_tokens_and_source_download(admin, client, db, owner, sample
     assert len(cleanup) == 1
 
 
+def test_ci_callback_token_expires(db, owner, sample_app):
+    build = BuildJob(
+        app_id=sample_app.id,
+        version="3.1",
+        status=BuildStatus.BUILDING.value,
+        result_filename="x.exe",
+        requested_by=owner.id,
+    )
+    db.add(build)
+    db.flush()
+    _source_token, callback_token = ci_integration.issue_tokens(db, build)
+    db.flush()
+    assert ci_integration.check_callback_token(build, callback_token) is True
+    build.started_at = utcnow() - ci_integration.CALLBACK_TOKEN_TTL - timedelta(minutes=1)
+    db.flush()
+    assert ci_integration.check_callback_token(build, callback_token) is False
+
+
+def test_stale_builds_fail_without_builder_answer(db, owner, sample_app, monkeypatch):
+    from arc import worker as worker_module
+
+    build = BuildJob(
+        app_id=sample_app.id,
+        version="3.2",
+        status=BuildStatus.BUILDING.value,
+        result_filename="x.exe",
+        requested_by=owner.id,
+    )
+    source = Artifact(
+        sha256="b" * 64,
+        size=10,
+        filename="src.zip",
+        kind="source",
+        state="private",
+        storage_key="sources/src.zip",
+    )
+    db.add(source)
+    db.flush()
+    build.started_at = utcnow() - timedelta(hours=7)
+    build.source_artifact_id = source.id
+    fresh = BuildJob(
+        app_id=sample_app.id,
+        version="3.3",
+        status=BuildStatus.BUILDING.value,
+        result_filename="y.exe",
+        requested_by=owner.id,
+    )
+    fresh.started_at = utcnow() - timedelta(minutes=5)
+    db.add_all([build, fresh])
+    db.flush()
+    ci_integration.issue_tokens(db, build)
+    enqueued: list[str] = []
+    monkeypatch.setattr(worker_module, "enqueue", lambda _db, kind, payload: enqueued.append(kind))
+    stale = worker_module.stale_builds(db, utcnow(), 6)
+    db.flush()
+    assert [row.id for row in stale] == [build.id]
+    assert build.status == BuildStatus.FAILED.value
+    assert build.finished_at is not None
+    assert "не ответил" in build.ci_message
+    assert build.callback_token_hash is None and build.source_token_hash is None
+    assert fresh.status == BuildStatus.BUILDING.value
+    assert enqueued == ["cleanup_source"]
+
+
 def test_ci_source_token_expires(db, owner, sample_app):
     build = BuildJob(app_id=sample_app.id, version="3.0", result_filename="x.exe", requested_by=owner.id)
     db.add(build)

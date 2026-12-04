@@ -36,15 +36,36 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
       - name: ruff check
-        run: ruff check arc arcverify tests scripts deploy
+        run: ruff check arc arcverify tests scripts deploy builder
       - name: ruff format
-        run: ruff format --check arc arcverify tests scripts deploy
+        run: ruff format --check arc arcverify tests scripts deploy builder
       - name: pytest
         run: python -m pytest -q
       - name: Схема БД
         run: |
           alembic upgrade head
           alembic check
+
+  builder:
+    name: Сборщик (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.11', '3.12', '3.13', '3.14']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Инструменты (зависимостей у сборщика нет)
+        run: pip install pytest==8.3.4 ruff==0.8.4
+      - name: ruff check
+        run: ruff check builder
+      - name: ruff format
+        run: ruff format --check builder
+      - name: pytest
+        run: python -m pytest builder/tests -q
 
   client:
     name: Клиент (Windows)

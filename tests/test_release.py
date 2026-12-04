@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import json
 import subprocess
 import sys
 import tarfile
@@ -70,10 +71,20 @@ def test_version_is_the_same_everywhere():
 
 
 def test_parts_split_the_project():
-    files = ["README.md", "arc/app.py", "tests/test_app.py", "client/main.py", "client/ui/window.py"]
+    files = [
+        "README.md",
+        "arc/app.py",
+        "tests/test_app.py",
+        "client/main.py",
+        "client/ui/window.py",
+        "builder/start.py",
+        "builder/arcbuilder/app.py",
+        "builder/tests/test_app.py",
+    ]
     assert release.select_files(files, "full") == files
     assert release.select_files(files, "server") == ["README.md", "arc/app.py"]
     assert release.select_files(files, "client") == ["client/main.py", "client/ui/window.py"]
+    assert release.select_files(files, "builder") == ["builder/start.py", "builder/arcbuilder/app.py"]
     with pytest.raises(ValueError):
         release.select_files(files, "database")
 
@@ -101,14 +112,21 @@ def test_cli_builds_versioned_archives(tmp_path: Path):
     full = out / f"arc-v{version}-full.tar.xz"
     server = out / f"arc-v{version}-server.tar.xz"
     client = out / f"arc-v{version}-client.tar.xz"
+    builder = out / f"arc-v{version}-builder.tar.xz"
     panel = out / f"arc-v{version}-wispbyte.zip"
+    panel_builder = out / f"arc-v{version}-builder-wispbyte.zip"
     has_client = (REPO_ROOT / "client").is_dir()
+    has_builder = (REPO_ROOT / "builder").is_dir()
     assert full.is_file() and server.is_file() and panel.is_file()
     assert client.is_file() == has_client
+    assert builder.is_file() == has_builder and panel_builder.is_file() == has_builder
     assert full.read_bytes()[:6] == b"\xfd7zXZ\x00"
 
     tracked = _tracked_files()
-    server_files = {name for name in tracked if not name.startswith(("tests/", "client/"))}
+    server_files = {name for name in tracked if not name.startswith(("tests/", "client/", "builder/"))}
+    builder_files = {
+        name for name in tracked if name.startswith("builder/") and not name.startswith("builder/tests/")
+    }
     assert _members(full, f"arc-v{version}-full") == tracked
     assert _members(server, f"arc-v{version}-server") == server_files
     if has_client:
@@ -117,10 +135,19 @@ def test_cli_builds_versioned_archives(tmp_path: Path):
         }
     with zipfile.ZipFile(panel) as archive:
         assert set(archive.namelist()) == server_files
+    if has_builder:
+        assert _members(builder, f"arc-v{version}-builder") == builder_files
+        with zipfile.ZipFile(panel_builder) as archive:
+            # В ZIP для панели нет общей папки: точка входа лежит в корне.
+            assert set(archive.namelist()) == {name.removeprefix("builder/") for name in builder_files}
+            assert "start.py" in archive.namelist()
 
     expected = {full.name: _sha256(full), server.name: _sha256(server), panel.name: _sha256(panel)}
     if has_client:
         expected[client.name] = _sha256(client)
+    if has_builder:
+        expected[builder.name] = _sha256(builder)
+        expected[panel_builder.name] = _sha256(panel_builder)
     sums = dict(reversed(line.split("  ")) for line in (out / "SHA256SUMS.txt").read_text().splitlines())
     assert sums == expected
 
@@ -134,6 +161,7 @@ def test_cli_builds_versioned_archives(tmp_path: Path):
     assert f"ARC v{version}" in notes
     assert commit in notes
     assert panel.name in notes
+    assert panel_builder.name in notes
     assert ("не собран" in notes) is (not has_client)
 
     again = subprocess.run(command, cwd=REPO_ROOT, capture_output=True, text=True)
@@ -166,7 +194,25 @@ def test_windows_client_is_copied_only_with_a_real_pe_file(tmp_path: Path):
     assert proc.returncode == 0, proc.stderr
     copied = out / f"v{version}" / "arc-client.exe"
     assert copied.read_bytes() == fake.read_bytes()
-    assert f"{_sha256(copied)}  arc-client.exe" in (out / f"v{version}" / "SHA256SUMS.txt").read_text()
+    sums = (out / f"v{version}" / "SHA256SUMS.txt").read_text()
+    assert f"{_sha256(copied)}  arc-client.exe" in sums
+    # Рядом с программой лежат настройки и инструкция пользователя.
+    config = out / f"v{version}" / "arc-client.json"
+    readme = out / f"v{version}" / "arc-client-README.txt"
+    assert config.read_bytes() == (REPO_ROOT / "client" / "arc-client.json").read_bytes()
+    assert readme.read_bytes() == (REPO_ROOT / "client" / "arc-client-README.txt").read_bytes()
+    assert f"{_sha256(config)}  arc-client.json" in sums
+    assert f"{_sha256(readme)}  arc-client-README.txt" in sums
+
+
+def test_shipped_client_config_uses_the_default_server():
+    if not (REPO_ROOT / "client").is_dir():
+        pytest.skip("клиент отсутствует в этой копии проекта")
+    config = json.loads((REPO_ROOT / "client" / "arc-client.json").read_text(encoding="utf-8"))
+    assert config == {"server_url": "https://fog.wisp.uno"}
+    readme = (REPO_ROOT / "client" / "arc-client-README.txt").read_text(encoding="utf-8")
+    assert config["server_url"] in readme
+    assert "arc-client.json" in readme
 
 
 def test_client_part_is_not_faked(tmp_path: Path):
