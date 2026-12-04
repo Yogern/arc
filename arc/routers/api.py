@@ -211,7 +211,7 @@ def privacy_info(
         "privacy_url": f"{settings.app_base_url}/privacy",
         "consent_version": CONSENT_VERSION,
         "privacy_notice_version": PRIVACY_NOTICE_VERSION,
-        "purpose": "Показ назначенных вам приложений и статуса ваших загрузок.",
+        "purpose": "Показ каталога приложений, передача файлов и статус ваших загрузок.",
         "collected_fields": list(DEVICE_COLLECTED_FIELDS),
         "not_collected": [
             "Содержимое файлов",
