@@ -146,7 +146,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.session_factory = build_session_factory(app.state.engine)
     app.state.storage = Storage(settings.storage_dir, settings.storage_quota_mb * 1024 * 1024)
     app.state.settings_store = SettingsStore(settings)
-    app.state.templates = build_templates()
+    # В production шаблоны не меняются: не проверяем файлы на диске при каждом рендере.
+    app.state.templates = build_templates(auto_reload=not settings.is_production)
 
     app.add_middleware(SecurityHeadersMiddleware, settings=settings)
     app.add_middleware(AnonymousCsrfMiddleware, settings=settings)

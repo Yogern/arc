@@ -10,7 +10,7 @@ from fastapi.responses import HTMLResponse, Response
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session as OrmSession
 
-from arc.assignments import AssignmentError, assign, list_all, target_label
+from arc.assignments import AssignmentError, assign, list_all, target_labels
 from arc.assignments import revoke as revoke_assignment
 from arc.audit import record as audit_record
 from arc.config import Settings
@@ -78,6 +78,7 @@ def assignments_page(
             select(Version).where(Version.status == "published").order_by(Version.published_at.desc())
         ).scalars()
     )
+    labels = target_labels(db, assignments)
     return render(
         request,
         "admin/assignments.html",
@@ -87,7 +88,7 @@ def assignments_page(
             "users": users,
             "groups": groups,
             "versions": versions,
-            "target_label": lambda item: target_label(db, item),
+            "target_label": lambda item: labels.get(item.id, ""),
             "app_by_id": {app.id: app for app in apps},
             "version_by_id": {version.id: version for version in versions},
         },

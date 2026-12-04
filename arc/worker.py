@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from arc import __version__
@@ -37,6 +37,8 @@ from arc.models import (
     Backup,
     BuildJob,
     Job,
+    RateLimitBucket,
+    RegistrationCode,
     Setting,
     User,
     WorkerHeartbeat,
@@ -317,6 +319,27 @@ def handle_prune_ip(ctx: WorkerContext, db: Session, job: Job) -> dict[str, Any]
     return {"audit_rows": audit_result.rowcount or 0, "sessions": sessions_result.rowcount or 0}
 
 
+def cleanup_expired(db: Session, now) -> dict[str, int]:  # type: ignore[no-untyped-def]
+    """Удаляет записи, которые больше не нужны: сессии, коды регистрации, корзины rate limit.
+
+    Без очистки таблицы растут бесконечно: у каждого IP и каждого маршрута свой ключ.
+    Записи удаляются с запасом в сутки, чтобы не терять недавнюю историю.
+    """
+    cutoff = now - timedelta(days=1)
+    sessions = db.execute(delete(AuthSession).where(AuthSession.expires_at < cutoff)).rowcount or 0
+    codes = db.execute(delete(RegistrationCode).where(RegistrationCode.expires_at < cutoff)).rowcount or 0
+    buckets = (
+        db.execute(
+            delete(RateLimitBucket).where(
+                RateLimitBucket.window_start < cutoff,
+                or_(RateLimitBucket.blocked_until.is_(None), RateLimitBucket.blocked_until < now),
+            )
+        ).rowcount
+        or 0
+    )
+    return {"sessions": sessions, "registration_codes": codes, "rate_limit_buckets": buckets}
+
+
 HANDLERS = {
     JobKind.SCAN_ARTIFACT.value: handle_scan,
     JobKind.CREATE_BACKUP.value: handle_create_backup,
@@ -443,6 +466,14 @@ class Worker:
                 enqueue(db, JobKind.PRUNE_IP.value, {})
                 state["last_prune_ip"] = now.isoformat()
                 changed = True
+
+            last_cleanup = _parse_iso(state.get("last_cleanup"))
+            if last_cleanup is None or now - last_cleanup >= timedelta(hours=1):
+                removed = cleanup_expired(db, now)
+                state["last_cleanup"] = now.isoformat()
+                changed = True
+                if any(removed.values()):
+                    logger.info("Очистка устаревших записей: %s", removed)
 
             if changed:
                 if row is None:

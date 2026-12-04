@@ -102,25 +102,53 @@ def verify_chain(db: Session) -> tuple[bool, int, str]:
     """Проверяет цепочку хешей. Возвращает (ok, проверено записей, сообщение)."""
     anchor_seq, prev = get_anchor(db)
     checked = 0
-    for entry in db.execute(select(AuditLog).order_by(AuditLog.seq.asc())).scalars():
-        if checked == 0 and entry.seq != anchor_seq + 1:
+    # Только нужные столбцы и пачки по 1000 строк: журнал может быть большим,
+    # а проверка выполняется по явному запросу администратора.
+    stmt = (
+        select(
+            AuditLog.seq,
+            AuditLog.created_at,
+            AuditLog.actor_user_id,
+            AuditLog.action,
+            AuditLog.entity_type,
+            AuditLog.entity_id,
+            AuditLog.details,
+            AuditLog.prev_hash,
+            AuditLog.entry_hash,
+        )
+        .order_by(AuditLog.seq.asc())
+        .execution_options(yield_per=1000)
+    )
+    for row in db.execute(stmt):
+        (
+            seq,
+            created_at,
+            actor_user_id,
+            action,
+            entity_type,
+            entity_id,
+            details,
+            prev_hash,
+            entry_hash,
+        ) = row
+        if checked == 0 and seq != anchor_seq + 1:
             return (
                 False,
                 0,
-                f"Нарушена последовательность: первая запись №{entry.seq}, ожидалась №{anchor_seq + 1}",
+                f"Нарушена последовательность: первая запись №{seq}, ожидалась №{anchor_seq + 1}",
             )
         expected = AuditLog.compute_hash(
             prev,
-            entry.created_at,
-            entry.actor_user_id,
-            entry.action,
-            entry.entity_type,
-            entry.entity_id,
-            entry.details,
+            created_at,
+            actor_user_id,
+            action,
+            entity_type,
+            entity_id,
+            details,
         )
-        if entry.prev_hash != prev or entry.entry_hash != expected:
-            return False, checked, f"Нарушена целостность записи №{entry.seq}"
-        prev = entry.entry_hash
+        if prev_hash != prev or entry_hash != expected:
+            return False, checked, f"Нарушена целостность записи №{seq}"
+        prev = entry_hash
         checked += 1
     return True, checked, "Цепочка аудита не нарушена"
 

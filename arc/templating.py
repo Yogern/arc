@@ -190,10 +190,12 @@ def status_kind(value: object) -> str:
     return _STATUS_KINDS.get(str(value), "neutral")
 
 
-def build_templates() -> Jinja2Templates:
+def build_templates(auto_reload: bool = True) -> Jinja2Templates:
+    """Шаблоны Jinja2. ``auto_reload=False`` отключает проверку файлов при каждом рендере."""
     templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
     env = templates.env
     env.autoescape = True
+    env.auto_reload = auto_reload
     env.globals.update(
         icon=icon,
         csrf_input=csrf_input,

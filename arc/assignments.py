@@ -12,6 +12,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from arc.audit import record as audit_record
+from arc.catalog import latest_published_versions
 from arc.constants import AppStatus, VersionStatus
 from arc.models import App, Assignment, Group, GroupMember, User, Version, utcnow
 from arc.notifications import notify
@@ -123,25 +124,54 @@ def active_for_user(db: Session, user_id: str) -> list[Assignment]:
     return list(db.execute(stmt).scalars())
 
 
+def _pinned_version(pinned: dict[str, Version], assignment: Assignment) -> Version | None:
+    if not assignment.version_id:
+        return None
+    version = pinned.get(assignment.version_id)
+    if version is None or version.status != VersionStatus.PUBLISHED.value:
+        return None
+    return version
+
+
 def visible_for_user(db: Session, user_id: str) -> list[AssignedApp]:
-    """Назначенные приложения, которые пользователь действительно может увидеть (опубликованные)."""
+    """Назначенные приложения, которые пользователь действительно может увидеть (опубликованные).
+
+    Число запросов не зависит от числа назначений: приложения, закреплённые версии
+    и последние опубликованные версии загружаются пакетно.
+    """
+    assignments = active_for_user(db, user_id)
+    if not assignments:
+        return []
+    app_ids = {assignment.app_id for assignment in assignments}
+    apps = {app.id: app for app in db.execute(select(App).where(App.id.in_(app_ids))).scalars()}
+    pinned_ids = {assignment.version_id for assignment in assignments if assignment.version_id}
+    pinned = (
+        {
+            version.id: version
+            for version in db.execute(select(Version).where(Version.id.in_(pinned_ids))).scalars()
+        }
+        if pinned_ids
+        else {}
+    )
+    published = [
+        app.id
+        for app in apps.values()
+        if app.status == AppStatus.PUBLISHED.value
+        and any(
+            assignment.app_id == app.id and _pinned_version(pinned, assignment) is None
+            for assignment in assignments
+        )
+    ]
+    latest = latest_published_versions(db, published)
+
     result: list[AssignedApp] = []
-    for assignment in active_for_user(db, user_id):
-        app = db.get(App, assignment.app_id)
+    for assignment in assignments:
+        app = apps.get(assignment.app_id)
         if app is None or app.status != AppStatus.PUBLISHED.value:
             continue
-        version = None
-        if assignment.version_id:
-            pinned = db.get(Version, assignment.version_id)
-            if pinned is not None and pinned.status == VersionStatus.PUBLISHED.value:
-                version = pinned
+        version = _pinned_version(pinned, assignment)
         if version is None:
-            version = db.execute(
-                select(Version)
-                .where(Version.app_id == app.id, Version.status == VersionStatus.PUBLISHED.value)
-                .order_by(Version.published_at.desc(), Version.created_at.desc())
-                .limit(1)
-            ).scalar_one_or_none()
+            version = latest.get(app.id)
         result.append(AssignedApp(assignment=assignment, app=app, version=version))
     return result
 
@@ -163,6 +193,29 @@ def revoke(db: Session, assignment: Assignment, actor: User, ip: str | None = No
 
 def list_all(db: Session) -> list[Assignment]:
     return list(db.execute(select(Assignment).order_by(Assignment.created_at.desc())).scalars())
+
+
+def target_labels(db: Session, assignments: list[Assignment]) -> dict[str, str]:
+    """Подписи «кому назначено» для списка назначений: два запроса вместо запроса на строку."""
+    user_ids = {item.user_id for item in assignments if item.user_id}
+    group_ids = {item.group_id for item in assignments if item.group_id}
+    emails = (
+        dict(db.execute(select(User.id, User.email).where(User.id.in_(user_ids))).all()) if user_ids else {}
+    )
+    names = (
+        dict(db.execute(select(Group.id, Group.name).where(Group.id.in_(group_ids))).all())
+        if group_ids
+        else {}
+    )
+    labels: dict[str, str] = {}
+    for item in assignments:
+        if item.user_id:
+            labels[item.id] = emails.get(item.user_id, "удалённый пользователь")
+        elif item.group_id and item.group_id in names:
+            labels[item.id] = f"Группа: {names[item.group_id]}"
+        else:
+            labels[item.id] = "удалённая группа"
+    return labels
 
 
 def target_label(db: Session, assignment: Assignment) -> str:

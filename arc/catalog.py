@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from urllib.parse import quote
 
 from sqlalchemy import Select, Text, cast, desc, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from arc.config import Settings
 from arc.constants import (
@@ -191,17 +191,33 @@ def list_public_apps(
 
 
 def latest_published_versions(db: Session, app_ids: list[str]) -> dict[str, Version]:
+    """Последняя опубликованная версия каждого приложения: один запрос, по одной строке на приложение.
+
+    Ранжирование выполняется в БД (оконная функция), поэтому не загружаются все
+    опубликованные версии; файлы версий подгружаются одним дополнительным запросом.
+    """
     if not app_ids:
         return {}
+    ranked = (
+        select(
+            Version.id.label("id"),
+            func.row_number()
+            .over(
+                partition_by=Version.app_id,
+                order_by=(desc(Version.published_at), desc(Version.created_at)),
+            )
+            .label("rank"),
+        )
+        .where(Version.app_id.in_(app_ids), Version.status == VersionStatus.PUBLISHED.value)
+        .subquery()
+    )
     stmt = (
         select(Version)
-        .where(Version.app_id.in_(app_ids), Version.status == VersionStatus.PUBLISHED.value)
-        .order_by(Version.app_id, desc(Version.published_at), desc(Version.created_at))
+        .join(ranked, Version.id == ranked.c.id)
+        .where(ranked.c.rank == 1)
+        .options(selectinload(Version.artifact))
     )
-    result: dict[str, Version] = {}
-    for version in db.execute(stmt).scalars():
-        result.setdefault(version.app_id, version)
-    return result
+    return {version.app_id: version for version in db.execute(stmt).scalars()}
 
 
 def get_public_app(db: Session, slug: str) -> App | None:
@@ -220,6 +236,7 @@ def published_versions(db: Session, app_id: str) -> list[Version]:
             select(Version)
             .where(Version.app_id == app_id, Version.status == VersionStatus.PUBLISHED.value)
             .order_by(desc(Version.published_at), desc(Version.created_at))
+            .options(selectinload(Version.artifact))
         ).scalars()
     )
 
