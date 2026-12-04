@@ -388,9 +388,11 @@ pub fn state_file(dir: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::new_device_uid;
 
     // На Windows состояние хранится в реестре, и файловые тесты не собираются.
+    #[cfg(not(windows))]
+    use crate::config::new_device_uid;
+
     #[cfg(not(windows))]
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("arc-state-{name}-{}", new_device_uid()));
