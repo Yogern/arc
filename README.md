@@ -69,6 +69,7 @@ ARC_TEST_DATABASE_URL="postgresql+psycopg://arc:пароль@localhost:5432/arc_
 - [docs/security.md](docs/security.md) — модель безопасности, приватность, ограничения.
 - [docs/api.md](docs/api.md) — API устройств и обратные вызовы CI.
 - [docs/releases.md](docs/releases.md) — сборка версий, архивы, папки на Google Drive.
+- [docs/wispbyte.md](docs/wispbyte.md) — развёртывание на хостинге Wispbyte одним файлом запуска.
 
 ## Структура проекта
 
@@ -78,6 +79,8 @@ arc/                 приложение: модели, маршруты, ша�
   packages/          разбор и проверка Windows-пакетов
   integrations/      Google Drive, внешний CI
 arcverify/           проверка подписи Authenticode (PE)
+client/              Windows-клиент на Rust (egui)
+deploy/wispbyte/     файл запуска и шаблон настроек для хостинга Wispbyte
 alembic/             миграции БД
 tests/               тесты (pytest)
 scripts/build_icons.py   сборка SVG-спрайта иконок
