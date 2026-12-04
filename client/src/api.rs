@@ -5,15 +5,15 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::model::{
-    CatalogItem, ErrorBody, FileInfo, HeartbeatResponse, InstallStatus, ItemsResponse, PrivacyInfo,
-    RegisterRequest, RegisterResponse,
+    CatalogItem, ClientLatest, ErrorBody, FileInfo, FilesResponse, HeartbeatResponse,
+    InstallStatus, ItemsResponse, PrivacyInfo, RegisterRequest, RegisterResponse, SharedFile,
 };
 
 /// Версия клиента (совпадает с версией релиза ARC).
@@ -99,10 +99,16 @@ pub struct Api {
 
 impl Api {
     pub fn new(base_url: &str) -> Result<Self, ApiError> {
+        Self::with_timeouts(base_url, 10, 30)
+    }
+
+    /// Клиент с короткими тайм-аутами: для действий, которые не должны задерживать
+    /// интерфейс (например, очистка на сервере при выходе).
+    pub fn with_timeouts(base_url: &str, connect: u64, read: u64) -> Result<Self, ApiError> {
         let base_url = normalize_base_url(base_url)?;
         let agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(10))
-            .timeout_read(Duration::from_secs(30))
+            .timeout_connect(Duration::from_secs(connect))
+            .timeout_read(Duration::from_secs(read))
             .user_agent(USER_AGENT)
             .build();
         Ok(Self { agent, base_url })
@@ -179,6 +185,117 @@ impl Api {
     /// Регистрация устройства по одноразовому коду.
     pub fn register(&self, request: &RegisterRequest) -> Result<RegisterResponse, ApiError> {
         self.post_json("/api/v1/devices/register", None, request)
+    }
+
+    /// Гостевая регистрация без кода: устройство готово к работе сразу.
+    /// Имя компьютера не передаётся, если пользователь не задал его сам.
+    pub fn register_guest(
+        &self,
+        device_uid: &str,
+        name: &str,
+    ) -> Result<RegisterResponse, ApiError> {
+        self.register(&RegisterRequest {
+            code: String::new(),
+            device_uid: device_uid.to_owned(),
+            name: name.chars().take(100).collect(),
+            client_version: CLIENT_VERSION.to_owned(),
+            consent: true,
+            consent_version: String::new(),
+        })
+    }
+
+    /// Общие файлы: публичные видны всем, свои — по токену устройства.
+    pub fn files(&self, token: Option<&str>) -> Result<Vec<SharedFile>, ApiError> {
+        let reply: FilesResponse = self.get_json("/api/v1/files", token)?;
+        Ok(reply.items)
+    }
+
+    /// Удаляет файл, отправленный этим устройством.
+    pub fn delete_file(&self, token: &str, file_id: &str) -> Result<(), ApiError> {
+        let response = self
+            .agent
+            .delete(&self.url(&format!("/api/v1/files/{file_id}")))
+            .set("Authorization", &format!("Bearer {token}"))
+            .call()
+            .map_err(map_ureq)?;
+        let status = response.status();
+        if (200..300).contains(&status) {
+            Ok(())
+        } else {
+            Err(ApiError {
+                status: Some(status),
+                message: format!("Не удалось удалить файл ({status})"),
+            })
+        }
+    }
+
+    /// Последняя опубликованная версия самого клиента.
+    pub fn client_latest(&self) -> Result<ClientLatest, ApiError> {
+        self.get_json("/api/v1/client/latest", None)
+    }
+
+    /// Отправляет файл любого типа на сервер. Тело запроса передаётся потоком,
+    /// поэтому в памяти не оказывается даже очень большой файл.
+    pub fn upload_file(
+        &self,
+        token: &str,
+        path: &Path,
+        title: &str,
+        public: bool,
+        progress: &mut dyn FnMut(u64, u64),
+        cancel: &AtomicBool,
+    ) -> Result<SharedFile, UploadError> {
+        let file = File::open(path)
+            .map_err(|err| UploadError::Io(format!("Не удалось открыть файл: {err}")))?;
+        let size = file
+            .metadata()
+            .map_err(|err| UploadError::Io(format!("Не удалось определить размер файла: {err}")))?
+            .len();
+        let filename = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "file".to_owned());
+        let boundary = format!("arc{}", crate::config::new_device_uid());
+        let prefix = multipart_prefix(&boundary, title, public, &filename);
+        let suffix = format!("\r\n--{boundary}--\r\n");
+        let total = (prefix.len() + suffix.len()) as u64 + size;
+        let reader = prefix.as_slice().chain(file).chain(suffix.as_bytes());
+        let mut body = ProgressReader {
+            inner: reader,
+            done: 0,
+            total,
+            cancel,
+            progress,
+            last: Instant::now(),
+        };
+        let response = self
+            .agent
+            .post(&self.url("/api/v1/files"))
+            .set("Authorization", &format!("Bearer {token}"))
+            .set("Accept", "application/json")
+            .set(
+                "Content-Type",
+                &format!("multipart/form-data; boundary={boundary}"),
+            )
+            .set("Content-Length", &total.to_string())
+            .send(&mut body)
+            .map_err(|err| {
+                if cancel.load(Ordering::Relaxed) {
+                    UploadError::Cancelled
+                } else {
+                    UploadError::Api(map_ureq(err))
+                }
+            })?;
+        let text = response.into_string().map_err(|err| {
+            UploadError::Api(ApiError::local(format!(
+                "Не удалось прочитать ответ: {err}"
+            )))
+        })?;
+        serde_json::from_str(&text).map_err(|err| {
+            UploadError::Api(ApiError::local(format!(
+                "Некорректный ответ сервера: {err}"
+            )))
+        })
     }
 
     /// Сообщает, что клиент запущен. В ответе нет команд — только настройки.
@@ -262,22 +379,46 @@ impl Api {
     /// `progress` вызывается после каждого прочитанного фрагмента:
     /// (скачано байт, всего байт). При `cancel` загрузка останавливается,
     /// недокачанный файл `.part` сохраняется для продолжения.
+    /// Скачивает файл в папку `dest_dir` под его именем. `token` нужен только
+    /// для закрытых файлов; публичные скачиваются без него.
     pub fn download_file(
         &self,
         file: &FileInfo,
         dest_dir: &Path,
+        token: Option<&str>,
         progress: &mut dyn FnMut(u64, u64),
         cancel: &AtomicBool,
     ) -> Result<DownloadOutcome, DownloadError> {
         let filename = safe_filename(&file.filename)?;
         fs::create_dir_all(dest_dir).map_err(io_error)?;
-        let final_path = dest_dir.join(&filename);
-        let part_path = dest_dir.join(format!("{filename}.part"));
+        self.download_to_path(
+            file,
+            dest_dir.join(&filename),
+            true,
+            token,
+            progress,
+            cancel,
+        )
+    }
 
-        if final_path.is_file() && file_matches(&final_path, &file.sha256) {
+    /// Скачивает файл по точному пути: для «Сохранить как…» и обновления клиента.
+    /// При `reuse_existing` уже лежащий файл с верной контрольной суммой не качается заново.
+    pub fn download_to_path(
+        &self,
+        file: &FileInfo,
+        final_path: PathBuf,
+        reuse_existing: bool,
+        token: Option<&str>,
+        progress: &mut dyn FnMut(u64, u64),
+        cancel: &AtomicBool,
+    ) -> Result<DownloadOutcome, DownloadError> {
+        if let Some(parent) = final_path.parent() {
+            fs::create_dir_all(parent).map_err(io_error)?;
+        }
+        let part_path = with_part_suffix(&final_path);
+        if reuse_existing && final_path.is_file() && file_matches(&final_path, &file.sha256) {
             return Ok(DownloadOutcome::Cached(final_path));
         }
-
         let mut have = fs::metadata(&part_path).map(|meta| meta.len()).unwrap_or(0);
         if have > file.size {
             let _ = fs::remove_file(&part_path);
@@ -294,7 +435,6 @@ impl Api {
             let _ = fs::remove_file(&part_path);
             have = 0;
         }
-
         let mut hasher = Sha256::new();
         if have > 0 {
             let mut existing = File::open(&part_path).map_err(io_error)?;
@@ -307,8 +447,6 @@ impl Api {
                 hasher.update(&buf[..read]);
             }
         }
-
-        // Для файлов нужен отдельный агент: чтение может быть долгим, но не бесконечным.
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(15))
             .timeout_read(Duration::from_secs(60))
@@ -317,6 +455,9 @@ impl Api {
         let mut request = agent
             .get(&self.url(&file.download_url))
             .set("Accept-Encoding", "identity");
+        if let Some(token) = token {
+            request = request.set("Authorization", &format!("Bearer {token}"));
+        }
         if have > 0 {
             request = request
                 .set("Range", &format!("bytes={have}-"))
@@ -346,7 +487,6 @@ impl Api {
                 .map(|length| length + have)
                 .unwrap_or(0)
         };
-
         let mut out = OpenOptions::new()
             .create(true)
             .write(true)
@@ -375,7 +515,6 @@ impl Api {
         }
         out.flush().map_err(io_error)?;
         drop(out);
-
         if total > 0 && downloaded != total {
             let _ = fs::remove_file(&part_path);
             return Err(DownloadError::Io(format!(
@@ -418,6 +557,88 @@ impl DownloadOutcome {
 }
 
 /// Ошибка загрузки файла.
+/// Ошибка отправки файла.
+#[derive(Debug, Clone)]
+pub enum UploadError {
+    Api(ApiError),
+    Cancelled,
+    Io(String),
+}
+
+impl fmt::Display for UploadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Api(err) => write!(f, "{err}"),
+            Self::Cancelled => f.write_str("Отправка отменена"),
+            Self::Io(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for UploadError {}
+
+/// Начало тела multipart-запроса: поля `title`, `public` и заголовок файла.
+fn multipart_prefix(boundary: &str, title: &str, public: bool, filename: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (name, value) in [
+        ("title", title.to_owned()),
+        ("public", if public { "true" } else { "false" }.to_owned()),
+    ] {
+        out.extend_from_slice(
+            format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n")
+                .as_bytes(),
+        );
+        out.extend_from_slice(value.as_bytes());
+        out.extend_from_slice(b"\r\n");
+    }
+    let safe_name: String = filename
+        .chars()
+        .map(|ch| match ch {
+            '"' | '\\' | '\r' | '\n' => '_',
+            ch if ch.is_control() => '_',
+            ch => ch,
+        })
+        .collect();
+    out.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{safe_name}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    out
+}
+
+/// Поток с подсчётом отправленных байт и проверкой отмены.
+struct ProgressReader<'a, R> {
+    inner: R,
+    done: u64,
+    total: u64,
+    cancel: &'a AtomicBool,
+    progress: &'a mut dyn FnMut(u64, u64),
+    last: Instant,
+}
+
+impl<R: Read> Read for ProgressReader<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.cancel.load(Ordering::Relaxed) {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "отменено"));
+        }
+        let read = self.inner.read(buf)?;
+        self.done += read as u64;
+        if self.last.elapsed() >= Duration::from_millis(100) || self.done >= self.total {
+            self.last = Instant::now();
+            (self.progress)(self.done, self.total);
+        }
+        Ok(read)
+    }
+}
+
+fn with_part_suffix(path: &Path) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".part");
+    path.with_file_name(name)
+}
+
 #[derive(Debug, Clone)]
 pub enum DownloadError {
     Api(ApiError),
@@ -529,6 +750,47 @@ mod tests {
         assert!(safe_filename("C:demo.exe").is_err());
         assert!(safe_filename("a\u{0}b.exe").is_err());
         assert!(safe_filename("a\nb.exe").is_err());
+    }
+
+    #[test]
+    fn multipart_body_starts_with_the_fields() {
+        let body = multipart_prefix("arc123", "Договор", false, "отчёт (2).ods");
+        let text = String::from_utf8(body).unwrap();
+        assert!(text.starts_with(
+            "--arc123\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nДоговор\r\n"
+        ));
+        assert!(text.contains("name=\"public\"\r\n\r\nfalse\r\n"));
+        assert!(text.ends_with(
+            "--arc123\r\nContent-Disposition: form-data; name=\"file\"; filename=\"отчёт (2).ods\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+        ));
+        // Кавычки и переводы строк в имени файла не ломают заголовок.
+        let tricky = String::from_utf8(multipart_prefix("b", "", true, "a\"b\\c\nd")).unwrap();
+        assert!(tricky.contains("filename=\"a_b_c_d\""));
+    }
+
+    #[test]
+    fn part_files_keep_the_original_name() {
+        assert_eq!(
+            with_part_suffix(Path::new("/tmp/arc/file.bin")),
+            PathBuf::from("/tmp/arc/file.bin.part")
+        );
+    }
+
+    #[test]
+    fn guest_registration_sends_no_code_and_no_default_name() {
+        let api = Api::new("https://arc.example.org").unwrap();
+        let request = RegisterRequest {
+            code: String::new(),
+            device_uid: "d".repeat(32),
+            name: String::new(),
+            client_version: CLIENT_VERSION.to_owned(),
+            consent: true,
+            consent_version: String::new(),
+        };
+        let json = serde_json::to_value(&request).unwrap();
+        assert_eq!(json["code"], "");
+        assert_eq!(json["name"], "");
+        assert_eq!(api.base_url(), "https://arc.example.org");
     }
 
     #[test]

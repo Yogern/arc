@@ -56,10 +56,7 @@ def suggest_next_version(latest: str | None) -> str:
 
 def latest_version_text(db: Session, app: App) -> str | None:
     row = db.execute(
-        select(Version.version)
-        .where(Version.app_id == app.id)
-        .order_by(Version.created_at.desc())
-        .limit(1)
+        select(Version.version).where(Version.app_id == app.id).order_by(Version.created_at.desc()).limit(1)
     ).scalar_one_or_none()
     return row
 
@@ -70,9 +67,7 @@ def _check_version(db: Session, app: App, version_text: str) -> str:
         raise CatalogError("Укажите номер версии")
     if not VERSION_RE.match(value):
         raise CatalogError("Номер версии: латинские буквы, цифры, точки, дефис или подчёркивание")
-    if db.execute(
-        select(Version.id).where(Version.app_id == app.id, Version.version == value)
-    ).first():
+    if db.execute(select(Version.id).where(Version.app_id == app.id, Version.version == value)).first():
         raise CatalogError(f"Версия {value} у приложения «{app.name}» уже существует")
     return value
 
@@ -119,14 +114,18 @@ def _finish_artifact(
 ) -> Artifact:
     """Заполняет метаданные, переиспользует совпадающий файл и запускает антивирус."""
     path = storage.path(artifact.storage_key)
-    existing = db.execute(
-        select(Artifact).where(
-            Artifact.sha256 == sha256,
-            Artifact.kind == artifact.kind,
-            Artifact.state.in_([ArtifactState.PUBLIC.value, ArtifactState.QUARANTINE.value]),
-            Artifact.id != artifact.id,
+    existing = (
+        db.execute(
+            select(Artifact).where(
+                Artifact.sha256 == sha256,
+                Artifact.kind == artifact.kind,
+                Artifact.state.in_([ArtifactState.PUBLIC.value, ArtifactState.QUARANTINE.value]),
+                Artifact.id != artifact.id,
+            )
         )
-    ).scalars().first()
+        .scalars()
+        .first()
+    )
     if existing is not None and storage.exists(existing.storage_key):
         storage.remove(artifact.storage_key)
         db.delete(artifact)

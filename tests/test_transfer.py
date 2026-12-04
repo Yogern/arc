@@ -73,9 +73,7 @@ def test_guest_registration_reuses_the_same_device(client):
 
 def test_guest_heartbeat_and_install_events_work(client):
     token = guest_register(client).json()["token"]
-    beat = client.post(
-        "/api/v1/devices/heartbeat", json={"client_version": "0.4.0"}, headers=bearer(token)
-    )
+    beat = client.post("/api/v1/devices/heartbeat", json={"client_version": "0.4.0"}, headers=bearer(token))
     assert beat.status_code == 200
     assert beat.json()["ok"] is True
 
@@ -223,9 +221,7 @@ def test_any_file_can_be_transferred(client, db):
 
 
 def test_file_upload_requires_device_token(client):
-    response = client.post(
-        "/api/v1/files", files={"file": ("a.txt", b"data", "text/plain")}
-    )
+    response = client.post("/api/v1/files", files={"file": ("a.txt", b"data", "text/plain")})
     assert response.status_code == 401
 
 
@@ -291,12 +287,18 @@ def test_guest_device_cannot_revoke_someone_elses_registration(client):
     response = client.delete("/api/v1/devices/me", headers=bearer(second["token"]))
     assert response.status_code == 204
     # Токен отозванного устройства больше не действует.
-    assert client.post(
-        "/api/v1/devices/heartbeat", json={"client_version": "0.4.0"}, headers=bearer(second["token"])
-    ).status_code == 401
-    assert client.post(
-        "/api/v1/devices/heartbeat", json={"client_version": "0.4.0"}, headers=bearer(first["token"])
-    ).status_code == 200
+    assert (
+        client.post(
+            "/api/v1/devices/heartbeat", json={"client_version": "0.4.0"}, headers=bearer(second["token"])
+        ).status_code
+        == 401
+    )
+    assert (
+        client.post(
+            "/api/v1/devices/heartbeat", json={"client_version": "0.4.0"}, headers=bearer(first["token"])
+        ).status_code
+        == 200
+    )
 
 
 def test_owner_is_not_blocked_by_rate_limits(client, admin, db):

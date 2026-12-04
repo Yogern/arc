@@ -67,12 +67,38 @@ pub fn launch(path: &Path) -> Result<Launched, String> {
         return Err("Файл не найден. Скачайте его заново.".to_owned());
     }
     match classify(&path.to_string_lossy()) {
+        // Установщики запускаются с отслеживанием завершения, остальные файлы —
+        // через системный обработчик, как при двойном щелчке в Проводнике.
         PackageKind::Msi | PackageKind::Exe => launch_process(path),
-        PackageKind::AppInstaller => shell_execute("open", path).map(|()| Launched::Untracked),
-        PackageKind::Archive => Err("Это архив: распакуйте его вручную.".to_owned()),
-        PackageKind::Unknown => {
-            Err("Неизвестный тип пакета: автоматический запуск не поддерживается.".to_owned())
-        }
+        _ => open_file(path).map(|()| Launched::Untracked),
+    }
+}
+
+/// Открывает любой файл системным обработчиком (как двойной щелчок в Проводнике).
+pub fn open_file(path: &Path) -> Result<(), String> {
+    if !path.is_file() {
+        return Err("Файл не найден. Скачайте его заново.".to_owned());
+    }
+    let _folder = path.parent().unwrap_or(path);
+    #[cfg(windows)]
+    {
+        shell_execute_in("open", path, Some(_folder))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(path)
+            .spawn()
+            .map_err(|err| format!("Не удалось открыть файл: {err}"))?;
+        Ok(())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(path)
+            .spawn()
+            .map_err(|err| format!("Не удалось открыть файл: {err}"))?;
+        Ok(())
     }
 }
 
@@ -160,6 +186,11 @@ fn launch_process(path: &Path) -> Result<Launched, String> {
     } else {
         Command::new(path)
     };
+    // Рабочая папка установщика — папка с файлом: так он находит свои ресурсы
+    // и не зависит от того, откуда запущен клиент.
+    if let Some(folder) = path.parent() {
+        command.current_dir(folder);
+    }
     match command.spawn() {
         Ok(child) => Ok(Launched::Process(child)),
         // 740 (ERROR_ELEVATION_REQUIRED): установщику нужны права администратора.
@@ -177,6 +208,11 @@ fn launch_process(_path: &Path) -> Result<Launched, String> {
 
 #[cfg(windows)]
 fn shell_execute(verb: &str, target: &Path) -> Result<(), String> {
+    shell_execute_in(verb, target, None)
+}
+
+#[cfg(windows)]
+fn shell_execute_in(verb: &str, target: &Path, folder: Option<&Path>) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
 
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
@@ -187,6 +223,14 @@ fn shell_execute(verb: &str, target: &Path) -> Result<(), String> {
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
+    let directory: Vec<u16> = folder
+        .map(|path| {
+            path.as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect()
+        })
+        .unwrap_or_default();
     // SW_SHOWNORMAL = 1
     let result = unsafe {
         ShellExecuteW(
@@ -194,7 +238,11 @@ fn shell_execute(verb: &str, target: &Path) -> Result<(), String> {
             operation.as_ptr(),
             file.as_ptr(),
             std::ptr::null(),
-            std::ptr::null(),
+            if directory.is_empty() {
+                std::ptr::null()
+            } else {
+                directory.as_ptr()
+            },
             1,
         )
     };
@@ -209,7 +257,14 @@ fn shell_execute(verb: &str, target: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
+#[allow(dead_code)]
 fn shell_execute(_verb: &str, _target: &Path) -> Result<(), String> {
+    Err("Эта операция поддерживается только в Windows.".to_owned())
+}
+
+#[cfg(not(windows))]
+#[allow(dead_code)]
+fn shell_execute_in(_verb: &str, _target: &Path, _folder: Option<&Path>) -> Result<(), String> {
     Err("Эта операция поддерживается только в Windows.".to_owned())
 }
 
@@ -243,8 +298,16 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let archive = dir.join("sources.zip");
         std::fs::write(&archive, b"PK").unwrap();
-        let err = launch(&archive).unwrap_err();
-        assert!(err.contains("архив"));
+        // Обработчик может отсутствовать в тестовой среде — важно лишь, что клиент
+        // не отказывает по типу файла и не запускает архив как программу.
+        match launch(&archive) {
+            Ok(Launched::Untracked) => {}
+            Ok(Launched::Process(_)) => panic!("архив не должен запускаться как программа"),
+            Err(message) => assert!(!message.contains("архив"), "{message}"),
+        }
+        assert!(open_file(&dir.join("нет.txt"))
+            .unwrap_err()
+            .contains("не найден"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

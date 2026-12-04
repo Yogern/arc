@@ -203,7 +203,7 @@ class Console:
         except ValueError as exc:
             self.fail(
                 f"Не удалось разобрать строку: {exc}",
-                "Проверьте кавычки. Пример: release demo 1.0.1 /srv/demo.zip \"Что нового\"",
+                'Проверьте кавычки. Пример: release demo 1.0.1 /srv/demo.zip "Что нового"',
             )
             return True
         name = parts[0].lower()
@@ -296,13 +296,17 @@ class Console:
             users = int(db.execute(select(func.count()).select_from(User)).scalar_one())
             admins = int(
                 db.execute(
-                    select(func.count()).select_from(User).where(User.role.in_([Role.OWNER.value, Role.EDITOR.value]))
+                    select(func.count())
+                    .select_from(User)
+                    .where(User.role.in_([Role.OWNER.value, Role.EDITOR.value]))
                 ).scalar_one()
             )
             apps = int(db.execute(select(func.count()).select_from(App)).scalar_one())
             published = int(
                 db.execute(
-                    select(func.count()).select_from(Version).where(Version.status == VersionStatus.PUBLISHED.value)
+                    select(func.count())
+                    .select_from(Version)
+                    .where(Version.status == VersionStatus.PUBLISHED.value)
                 ).scalar_one()
             )
             files = int(
@@ -316,9 +320,7 @@ class Console:
                     select(func.count()).select_from(Device).where(Device.is_guest.is_(True))
                 ).scalar_one()
             )
-        quota = (
-            f"{usage.quota_bytes / (1024 * 1024):.0f} МБ" if usage.quota_bytes else "без квоты"
-        )
+        quota = f"{usage.quota_bytes / (1024 * 1024):.0f} МБ" if usage.quota_bytes else "без квоты"
         self.say(f"ARC {__version__}")
         self.say(f"  Адрес:            {settings.app_base_url}")
         self.say(f"  Окружение:        {settings.arc_env}")
@@ -328,7 +330,9 @@ class Console:
             f"  Занято:           {usage.used_bytes / (1024 * 1024):.1f} МБ "
             f"из {quota}, свободно на диске {usage.free_bytes / (1024 * 1024):.0f} МБ"
         )
-        self.say(f"  Лимит загрузки:   {'без предела' if settings.max_upload_mb == 0 else str(settings.max_upload_mb) + ' МБ'}")
+        self.say(
+            f"  Лимит загрузки:   {'без предела' if settings.max_upload_mb == 0 else str(settings.max_upload_mb) + ' МБ'}"
+        )
         self.say(f"  Пользователи:     {users} (администраторов: {admins})")
         self.say(f"  Приложения:       {apps} (опубликовано версий: {published})")
         self.say(f"  Общие файлы:      {files}")
@@ -340,7 +344,9 @@ class Console:
         with self.session() as db:
             users = int(db.execute(select(func.count()).select_from(User)).scalar_one())
             owners = int(
-                db.execute(select(func.count()).select_from(User).where(User.role == Role.OWNER.value)).scalar_one()
+                db.execute(
+                    select(func.count()).select_from(User).where(User.role == Role.OWNER.value)
+                ).scalar_one()
             )
         self.say(f"  Окружение:        {settings.arc_env}")
         self.say(f"  Базовый URL:      {settings.app_base_url}")
@@ -387,9 +393,7 @@ class Console:
             if not users:
                 raise CommandError("Пользователей пока нет.", "Создайте администратора: create-admin.")
             for user in users:
-                self.say(
-                    f"  {user.email:<32} {user.role:<8} {'активен' if user.is_active else 'отключён'}"
-                )
+                self.say(f"  {user.email:<32} {user.role:<8} {'активен' if user.is_active else 'отключён'}")
         return f"Пользователей: {len(users)}."
 
     def cmd_apps(self, _args: list[str]) -> str:
@@ -413,9 +417,7 @@ class Console:
 
     def cmd_release(self, args: list[str]) -> str:
         if len(args) < 3:
-            raise UsageError(
-                "Команда release требует три аргумента: slug приложения, версию и путь к файлу."
-            )
+            raise UsageError("Команда release требует три аргумента: slug приложения, версию и путь к файлу.")
         slug, version_text, path = args[0], args[1], args[2]
         changelog = " ".join(args[3:]).strip()
         settings = self.settings
@@ -607,9 +609,7 @@ class Console:
                 password = self._ask_password(email)
             role = options.get("role") or (Role.OWNER.value if automatic else self._ask_role())
             if role not in ROLE_NAMES:
-                raise CommandError(
-                    f"Неизвестная роль «{role}».", "Допустимые роли: owner, editor."
-                )
+                raise CommandError(f"Неизвестная роль «{role}».", "Допустимые роли: owner, editor.")
             with self.session() as db:
                 existing = db.execute(select(User).where(User.email == email)).scalar_one_or_none()
                 if existing is not None:

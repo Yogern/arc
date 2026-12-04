@@ -333,10 +333,7 @@ def catalog(
     history = _published_versions(db, [app.id for app in apps])
     db.commit()
     return {
-        "items": [
-            _app_payload(app, versions.get(app.id), settings, history.get(app.id, []))
-            for app in apps
-        ]
+        "items": [_app_payload(app, versions.get(app.id), settings, history.get(app.id, [])) for app in apps]
     }
 
 
@@ -350,9 +347,7 @@ def client_latest(
     """Последняя опубликованная версия клиента ARC для самообновления."""
     _rate_limit(db, request, settings, "client-latest", 120, 60)
     app = db.execute(
-        select(App).where(
-            App.slug == settings.installer_app_slug, App.status == AppStatus.PUBLISHED.value
-        )
+        select(App).where(App.slug == settings.installer_app_slug, App.status == AppStatus.PUBLISHED.value)
     ).scalar_one_or_none()
     version: Version | None = None
     if app is not None:

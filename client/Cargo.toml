@@ -1,6 +1,6 @@
 [package]
 name = "arc-client"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 rust-version = "1.76"
 description = "Клиент ARC для Windows: назначенные приложения, загрузка, проверка и статус установки"
@@ -38,9 +38,20 @@ windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Security_Cryptography",
     "Win32_Storage_FileSystem",
+    "Win32_System_Com",
     "Win32_System_Console",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Controls_Dialogs",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
+] }
+# Ярлыки на рабочем столе: COM-интерфейс IShellLink с типобезопасными сигнатурами.
+windows = { version = "0.52", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_UI_Shell",
 ] }
 
 [target.'cfg(windows)'.build-dependencies]
