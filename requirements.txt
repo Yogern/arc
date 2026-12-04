@@ -1,19 +1,23 @@
 # Зависимости сервера ARC для хостингов, которые ставят пакеты из requirements.txt
 # (например, Wispbyte). Список совпадает с pyproject.toml; совпадение проверяет
 # tests/test_requirements.py. Для обычной установки используйте `pip install .`.
-fastapi==0.115.6
-uvicorn==0.34.0
-sqlalchemy==2.0.36
-alembic==1.14.0
-pydantic==2.10.4
-pydantic-settings==2.7.0
-jinja2==3.1.5
-python-multipart==0.0.20
-argon2-cffi==23.1.0
-cryptography==44.0.0
+#
+# Версии закреплены так, чтобы у каждого пакета был готовый wheel для Python 3.11–3.14
+# (manylinux x86_64): на хостинге ничего не собирается из исходников. Проверка:
+#   pip download --only-binary=:all: --python-version 3.14 --platform manylinux2014_x86_64 -r requirements.txt -d /tmp/wheels
+fastapi==0.165.1
+uvicorn==0.55.0
+sqlalchemy==2.1.9
+alembic==1.20.1
+pydantic==2.14.4
+pydantic-settings==2.16.4
+jinja2==3.1.6
+python-multipart==0.0.34
+argon2-cffi==25.1.0
+cryptography==51.0.1
 asn1crypto==1.5.1
-httpx==0.28.1
-segno==1.6.1
+httpx==0.29.0
+segno==1.6.6
 olefile==0.47
 pefile==2024.8.26
 defusedxml==0.7.1
