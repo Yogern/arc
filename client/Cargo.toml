@@ -1,0 +1,55 @@
+[package]
+name = "arc-client"
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.76"
+description = "Клиент ARC для Windows: назначенные приложения, загрузка, проверка и статус установки"
+license = "MIT"
+publish = false
+
+[lib]
+name = "arc_client"
+path = "src/lib.rs"
+
+[[bin]]
+name = "arc-client"
+path = "src/main.rs"
+
+[dependencies]
+# Графический интерфейс: чистый Rust, без WebView и Electron.
+eframe = { version = "=0.29.1", default-features = false, features = [
+    "accesskit",
+    "default_fonts",
+    "glow",
+    "wayland",
+    "x11",
+] }
+# Блокирующий HTTP-клиент с rustls: маленький и без фоновых потоков.
+ureq = "2.12"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+getrandom = "0.2"
+log = "0.4"
+env_logger = "0.11"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
+    "Win32_System_Console",
+    "Win32_System_Memory",
+    "Win32_UI_Shell",
+] }
+
+[target.'cfg(windows)'.build-dependencies]
+winres = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+
+[profile.dev.package."*"]
+opt-level = 1
