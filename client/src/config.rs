@@ -68,17 +68,20 @@ impl ClientConfig {
 
     /// Сохраняет настройки атомарно: сначала временный файл, затем переименование.
     pub fn save(&self, dir: &Path) -> Result<(), String> {
-        fs::create_dir_all(dir).map_err(|err| format!("Не удалось создать папку настроек: {err}"))?;
+        fs::create_dir_all(dir)
+            .map_err(|err| format!("Не удалось создать папку настроек: {err}"))?;
         let text = serde_json::to_string_pretty(self)
             .map_err(|err| format!("Не удалось подготовить настройки: {err}"))?;
         let tmp = dir.join(format!("{FILE_NAME}.tmp"));
-        let mut file = fs::File::create(&tmp).map_err(|err| format!("Не удалось записать настройки: {err}"))?;
+        let mut file = fs::File::create(&tmp)
+            .map_err(|err| format!("Не удалось записать настройки: {err}"))?;
         file.write_all(text.as_bytes())
             .and_then(|()| file.sync_all())
             .map_err(|err| format!("Не удалось записать настройки: {err}"))?;
         drop(file);
         restrict_permissions(&tmp);
-        fs::rename(&tmp, dir.join(FILE_NAME)).map_err(|err| format!("Не удалось сохранить настройки: {err}"))
+        fs::rename(&tmp, dir.join(FILE_NAME))
+            .map_err(|err| format!("Не удалось сохранить настройки: {err}"))
     }
 }
 
@@ -95,7 +98,10 @@ pub fn config_dir() -> PathBuf {
             return PathBuf::from(appdata).join("ARC");
         }
         if let Some(profile) = env::var_os("USERPROFILE").filter(|value| !value.is_empty()) {
-            return PathBuf::from(profile).join("AppData").join("Roaming").join("ARC");
+            return PathBuf::from(profile)
+                .join("AppData")
+                .join("Roaming")
+                .join("ARC");
         }
     }
     #[cfg(target_os = "macos")]

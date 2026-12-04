@@ -44,6 +44,7 @@ pub fn is_installable(filename: &str) -> bool {
 }
 
 /// Запущенный установщик.
+#[derive(Debug)]
 pub enum Launched {
     /// Процесс, завершения которого клиент ждёт.
     Process(Child),
@@ -52,6 +53,7 @@ pub enum Launched {
     Untracked,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstallOutcome {
     /// Установщик завершился с кодом возврата.
     Finished { exit_code: i32 },
@@ -68,7 +70,9 @@ pub fn launch(path: &Path) -> Result<Launched, String> {
         PackageKind::Msi | PackageKind::Exe => launch_process(path),
         PackageKind::AppInstaller => shell_execute("open", path).map(|()| Launched::Untracked),
         PackageKind::Archive => Err("Это архив: распакуйте его вручную.".to_owned()),
-        PackageKind::Unknown => Err("Неизвестный тип пакета: автоматический запуск не поддерживается.".to_owned()),
+        PackageKind::Unknown => {
+            Err("Неизвестный тип пакета: автоматический запуск не поддерживается.".to_owned())
+        }
     }
 }
 
@@ -178,7 +182,11 @@ fn shell_execute(verb: &str, target: &Path) -> Result<(), String> {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
 
     let operation: Vec<u16> = verb.encode_utf16().chain(std::iter::once(0)).collect();
-    let file: Vec<u16> = target.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let file: Vec<u16> = target
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
     // SW_SHOWNORMAL = 1
     let result = unsafe {
         ShellExecuteW(
@@ -230,7 +238,8 @@ mod tests {
 
     #[test]
     fn archives_are_not_installed() {
-        let dir = std::env::temp_dir().join(format!("arc-installer-{}", crate::config::new_device_uid()));
+        let dir =
+            std::env::temp_dir().join(format!("arc-installer-{}", crate::config::new_device_uid()));
         std::fs::create_dir_all(&dir).unwrap();
         let archive = dir.join("sources.zip");
         std::fs::write(&archive, b"PK").unwrap();

@@ -1,8 +1,9 @@
 //! Оформление: палитра, шрифты и стиль — те же цвета, что у веб-интерфейса ARC.
 
-use std::sync::Arc;
-
-use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, FontId, Rounding, Stroke, TextStyle, Visuals};
+use eframe::egui::{
+    self, Color32, FontData, FontDefinitions, FontFamily, FontId, Rounding, Stroke, TextStyle,
+    Visuals,
+};
 
 /// Цвета интерфейса для светлой или тёмной темы.
 #[derive(Debug, Clone, Copy)]
@@ -30,11 +31,11 @@ pub struct Palette {
     pub shadow: Color32,
 }
 
-const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
+fn rgb(r: u8, g: u8, b: u8) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
-const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color32 {
+fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(r, g, b, a)
 }
 
@@ -118,9 +119,7 @@ pub fn install_fonts(ctx: &egui::Context) {
                 ("cyrillic", 700) => include_bytes!("../../assets/fonts/Inter-cyrillic-700.ttf"),
                 _ => unreachable!(),
             };
-            fonts
-                .font_data
-                .insert(key, Arc::new(FontData::from_static(bytes)));
+            fonts.font_data.insert(key, FontData::from_static(bytes));
         }
         let chain = fonts.families.entry(family(weight)).or_default();
         chain.push(format!("inter-latin-{weight}"));
@@ -135,11 +134,15 @@ pub fn install_fonts(ctx: &egui::Context) {
 /// Применяет стиль: цвета, скругления и размеры текста.
 pub fn apply_style(ctx: &egui::Context, dark: bool) {
     let p = palette(dark);
-    let mut visuals = if dark { Visuals::dark() } else { Visuals::light() };
+    let mut visuals = if dark {
+        Visuals::dark()
+    } else {
+        Visuals::light()
+    };
     visuals.override_text_color = Some(p.text);
     visuals.hyperlink_color = p.accent;
     visuals.selection.bg_fill = p.accent_soft;
-    visuals.selection.stroke = Stroke::new(1.0, p.accent);
+    visuals.selection.stroke = Stroke::new(1.0_f32, p.accent);
     visuals.window_fill = p.bg;
     visuals.panel_fill = p.bg;
     visuals.extreme_bg_color = p.sunken;
@@ -150,33 +153,33 @@ pub fn apply_style(ctx: &egui::Context, dark: bool) {
     let rounding = Rounding::same(10.0);
     visuals.widgets.noninteractive.bg_fill = p.bg;
     visuals.widgets.noninteractive.weak_bg_fill = p.bg;
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, p.border);
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.border);
     visuals.widgets.noninteractive.rounding = rounding;
-    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, p.text_muted);
+    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.text_muted);
 
     visuals.widgets.inactive.bg_fill = p.layer;
     visuals.widgets.inactive.weak_bg_fill = p.layer;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, p.border);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.border);
     visuals.widgets.inactive.rounding = rounding;
-    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, p.text);
+    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, p.text);
 
     visuals.widgets.hovered.bg_fill = p.accent_soft;
     visuals.widgets.hovered.weak_bg_fill = p.accent_soft;
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, p.border_strong);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.border_strong);
     visuals.widgets.hovered.rounding = rounding;
-    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, p.text);
+    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, p.text);
 
     visuals.widgets.active.bg_fill = p.accent_soft;
     visuals.widgets.active.weak_bg_fill = p.accent_soft;
-    visuals.widgets.active.bg_stroke = Stroke::new(1.0, p.accent);
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, p.accent);
     visuals.widgets.active.rounding = rounding;
-    visuals.widgets.active.fg_stroke = Stroke::new(1.0, p.text);
+    visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, p.text);
 
     visuals.widgets.open.bg_fill = p.layer;
     visuals.widgets.open.weak_bg_fill = p.layer;
-    visuals.widgets.open.bg_stroke = Stroke::new(1.0, p.border_strong);
+    visuals.widgets.open.bg_stroke = Stroke::new(1.0_f32, p.border_strong);
     visuals.widgets.open.rounding = rounding;
-    visuals.widgets.open.fg_stroke = Stroke::new(1.0, p.text);
+    visuals.widgets.open.fg_stroke = Stroke::new(1.0_f32, p.text);
 
     let mut style = (*ctx.style()).clone();
     style.visuals = visuals;
@@ -186,10 +189,13 @@ pub fn apply_style(ctx: &egui::Context, dark: bool) {
     style.spacing.window_margin = egui::Margin::same(16.0);
     style.text_styles.insert(TextStyle::Body, font(400, 14.0));
     style.text_styles.insert(TextStyle::Button, font(500, 14.0));
-    style.text_styles.insert(TextStyle::Heading, font(600, 22.0));
-    style.text_styles.insert(TextStyle::Small, font(400, 12.0));
     style
         .text_styles
-        .insert(TextStyle::Monospace, FontId::new(12.5, FontFamily::Monospace));
+        .insert(TextStyle::Heading, font(600, 22.0));
+    style.text_styles.insert(TextStyle::Small, font(400, 12.0));
+    style.text_styles.insert(
+        TextStyle::Monospace,
+        FontId::new(12.5, FontFamily::Monospace),
+    );
     ctx.set_style(style);
 }

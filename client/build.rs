@@ -9,7 +9,10 @@ fn main() {
         let mut res = winres::WindowsResource::new();
         res.set_icon("res/arc.ico");
         res.set("ProductName", "ARC Client");
-        res.set("FileDescription", "ARC Client: назначенные приложения и статус установки");
+        res.set(
+            "FileDescription",
+            "ARC Client: назначенные приложения и статус установки",
+        );
         res.set("CompanyName", "ARC");
         res.set("LegalCopyright", "MIT License");
         res.set("OriginalFilename", "arc-client.exe");

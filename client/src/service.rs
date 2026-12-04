@@ -19,13 +19,37 @@ use crate::model::{
 /// Задача для фонового потока.
 #[derive(Debug, Clone)]
 pub enum Task {
-    Privacy { base_url: String },
-    Register { base_url: String, request: RegisterRequest },
-    Assignments { base_url: String, token: String },
-    Catalog { base_url: String },
-    Report { base_url: String, token: String, version_id: String, status: InstallStatus, detail: String },
-    Install { base_url: String, token: Option<String>, version_id: String, path: PathBuf },
-    Revoke { base_url: String, token: String },
+    Privacy {
+        base_url: String,
+    },
+    Register {
+        base_url: String,
+        request: RegisterRequest,
+    },
+    Assignments {
+        base_url: String,
+        token: String,
+    },
+    Catalog {
+        base_url: String,
+    },
+    Report {
+        base_url: String,
+        token: String,
+        version_id: String,
+        status: InstallStatus,
+        detail: String,
+    },
+    Install {
+        base_url: String,
+        token: Option<String>,
+        version_id: String,
+        path: PathBuf,
+    },
+    Revoke {
+        base_url: String,
+        token: String,
+    },
 }
 
 /// Событие для интерфейса.
@@ -35,13 +59,30 @@ pub enum Event {
     Registered(Result<RegisterResponse, ApiError>),
     Assignments(Result<Vec<CatalogItem>, ApiError>),
     Catalog(Result<Vec<CatalogItem>, ApiError>),
-    Reported { version_id: String, status: InstallStatus, result: Result<(), ApiError> },
-    InstallStarted { version_id: String },
-    Installed { version_id: String, result: Result<InstallOutcome, String> },
+    Reported {
+        version_id: String,
+        status: InstallStatus,
+        result: Result<(), ApiError>,
+    },
+    InstallStarted {
+        version_id: String,
+    },
+    Installed {
+        version_id: String,
+        result: Result<InstallOutcome, String>,
+    },
     Revoked(Result<(), ApiError>),
     Heartbeat(Result<HeartbeatResponse, ApiError>),
-    DownloadProgress { version_id: String, downloaded: u64, total: u64, speed: f64 },
-    DownloadDone { version_id: String, result: Result<DownloadOutcome, DownloadError> },
+    DownloadProgress {
+        version_id: String,
+        downloaded: u64,
+        total: u64,
+        speed: f64,
+    },
+    DownloadDone {
+        version_id: String,
+        result: Result<DownloadOutcome, DownloadError>,
+    },
 }
 
 struct HeartbeatState {
@@ -109,6 +150,11 @@ impl Service {
         }
     }
 
+    /// Контекст интерфейса: фоновые потоки запрашивают перерисовку.
+    pub fn context(&self) -> egui::Context {
+        self.ctx.clone()
+    }
+
     pub fn send(&self, task: Task) {
         let _ = self.tasks.send(task);
     }
@@ -133,7 +179,9 @@ impl Service {
         let ctx = self.ctx.clone();
         let spawned = thread::Builder::new()
             .name("arc-download".to_owned())
-            .spawn(move || download_job(base_url, token, version_id, file, dest_dir, flag, tx, ctx));
+            .spawn(move || {
+                download_job(base_url, token, version_id, file, dest_dir, flag, tx, ctx)
+            });
         if spawned.is_err() {
             cancel.store(true, Ordering::Relaxed);
         }
@@ -213,7 +261,15 @@ fn worker_loop(tasks: Arc<Mutex<Receiver<Task>>>, tx: Sender<Event>, ctx: egui::
                 let result = Api::new(&base_url)
                     .and_then(|api| api.install_event(&token, &version_id, status, &detail))
                     .map(|_| ());
-                emit(&tx, &ctx, Event::Reported { version_id, status, result });
+                emit(
+                    &tx,
+                    &ctx,
+                    Event::Reported {
+                        version_id,
+                        status,
+                        result,
+                    },
+                );
             }
             Task::Install {
                 base_url,
@@ -223,15 +279,44 @@ fn worker_loop(tasks: Arc<Mutex<Receiver<Task>>>, tx: Sender<Event>, ctx: egui::
             } => {
                 let launched = installer::launch(&path);
                 match launched {
-                    Err(message) => emit(&tx, &ctx, Event::Installed { version_id, result: Err(message) }),
+                    Err(message) => emit(
+                        &tx,
+                        &ctx,
+                        Event::Installed {
+                            version_id,
+                            result: Err(message),
+                        },
+                    ),
                     Ok(launched) => {
-                        report(&base_url, token.as_deref(), &version_id, InstallStatus::InstallStarted, "пользователь запустил установку");
-                        emit(&tx, &ctx, Event::InstallStarted { version_id: version_id.clone() });
+                        report(
+                            &base_url,
+                            token.as_deref(),
+                            &version_id,
+                            InstallStatus::InstallStarted,
+                            "пользователь запустил установку",
+                        );
+                        emit(
+                            &tx,
+                            &ctx,
+                            Event::InstallStarted {
+                                version_id: version_id.clone(),
+                            },
+                        );
                         match launched.wait() {
-                            Err(message) => emit(&tx, &ctx, Event::Installed { version_id, result: Err(message) }),
+                            Err(message) => emit(
+                                &tx,
+                                &ctx,
+                                Event::Installed {
+                                    version_id,
+                                    result: Err(message),
+                                },
+                            ),
                             Ok(InstallOutcome::Finished { exit_code }) => {
                                 let (status, detail) = if exit_code == 0 {
-                                    (InstallStatus::InstallerFinished, "установщик завершился успешно")
+                                    (
+                                        InstallStatus::InstallerFinished,
+                                        "установщик завершился успешно",
+                                    )
                                 } else {
                                     (InstallStatus::Failed, "установщик завершился с ошибкой")
                                 };
@@ -265,7 +350,13 @@ fn worker_loop(tasks: Arc<Mutex<Receiver<Task>>>, tx: Sender<Event>, ctx: egui::
     }
 }
 
-fn report(base_url: &str, token: Option<&str>, version_id: &str, status: InstallStatus, detail: &str) {
+fn report(
+    base_url: &str,
+    token: Option<&str>,
+    version_id: &str,
+    status: InstallStatus,
+    detail: &str,
+) {
     if let Some(token) = token {
         if let Ok(api) = Api::new(base_url) {
             if let Err(err) = api.install_event(token, version_id, status, detail) {
@@ -296,8 +387,13 @@ fn download_job(
             let mut progress = |downloaded: u64, total: u64| {
                 let elapsed = last_time.elapsed().as_secs_f64();
                 if elapsed >= 0.2 || (total > 0 && downloaded >= total) {
-                    let instant = (downloaded.saturating_sub(last_bytes)) as f64 / elapsed.max(1e-3);
-                    speed = if speed <= 0.0 { instant } else { speed * 0.7 + instant * 0.3 };
+                    let instant =
+                        (downloaded.saturating_sub(last_bytes)) as f64 / elapsed.max(1e-3);
+                    speed = if speed <= 0.0 {
+                        instant
+                    } else {
+                        speed * 0.7 + instant * 0.3
+                    };
                     last_time = Instant::now();
                     last_bytes = downloaded;
                     let _ = tx.send(Event::DownloadProgress {
@@ -316,7 +412,13 @@ fn download_job(
     if let Some(token) = token.as_deref() {
         match &result {
             Ok(_) => {
-                report(&base_url, Some(token), &version_id, InstallStatus::Downloaded, "файл загружен клиентом");
+                report(
+                    &base_url,
+                    Some(token),
+                    &version_id,
+                    InstallStatus::Downloaded,
+                    "файл загружен клиентом",
+                );
                 report(
                     &base_url,
                     Some(token),
@@ -326,10 +428,22 @@ fn download_job(
                 );
             }
             Err(DownloadError::Cancelled) => {
-                report(&base_url, Some(token), &version_id, InstallStatus::Cancelled, "пользователь отменил загрузку");
+                report(
+                    &base_url,
+                    Some(token),
+                    &version_id,
+                    InstallStatus::Cancelled,
+                    "пользователь отменил загрузку",
+                );
             }
             Err(err) => {
-                report(&base_url, Some(token), &version_id, InstallStatus::Failed, &err.to_string());
+                report(
+                    &base_url,
+                    Some(token),
+                    &version_id,
+                    InstallStatus::Failed,
+                    &err.to_string(),
+                );
             }
         }
     }

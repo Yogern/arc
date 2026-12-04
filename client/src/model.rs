@@ -224,7 +224,10 @@ mod tests {
         assert_eq!(format_registration_code("abcd efgh ijkl"), "ABCD-EFGH-IJKL");
         assert_eq!(format_registration_code("ABCD-EFGH-IJKL"), "ABCD-EFGH-IJKL");
         assert_eq!(format_registration_code("abc"), "ABC");
-        assert_eq!(format_registration_code("abcd-efgh-ijkl-mnop"), "ABCD-EFGH-IJKL");
+        assert_eq!(
+            format_registration_code("abcd-efgh-ijkl-mnop"),
+            "ABCD-EFGH-IJKL"
+        );
     }
 
     #[test]

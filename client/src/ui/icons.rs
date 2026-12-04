@@ -27,15 +27,48 @@ fn polyline(painter: &Painter, rect: Rect, points: &[(f32, f32)], color: Color32
 }
 
 fn circle(painter: &Painter, rect: Rect, x: f32, y: f32, radius: f32, color: Color32) {
-    painter.circle_stroke(pt(rect, x, y), rect.width() * radius / 24.0, stroke_for(rect, color));
+    painter.circle_stroke(
+        pt(rect, x, y),
+        rect.width() * radius / 24.0,
+        stroke_for(rect, color),
+    );
 }
 
 fn dot(painter: &Painter, rect: Rect, x: f32, y: f32, radius: f32, color: Color32) {
     painter.circle_filled(pt(rect, x, y), rect.width() * radius / 24.0, color);
 }
 
-fn arc(painter: &Painter, rect: Rect, x: f32, y: f32, radius: f32, from: f32, to: f32, color: Color32) {
-    painter.arc(
+/// Точки дуги окружности.
+pub fn arc_points(center: Pos2, radius: f32, from: f32, to: f32) -> Vec<Pos2> {
+    let steps = (((to - from).abs() / std::f32::consts::FRAC_PI_2) * 16.0)
+        .ceil()
+        .max(4.0) as usize;
+    (0..=steps)
+        .map(|index| {
+            let angle = from + (to - from) * index as f32 / steps as f32;
+            center + Vec2::new(angle.cos(), angle.sin()) * radius
+        })
+        .collect()
+}
+
+/// Дуга окружности (в egui 0.29 у Painter нет готового метода).
+pub fn arc(painter: &Painter, center: Pos2, radius: f32, from: f32, to: f32, stroke: Stroke) {
+    painter.add(Shape::line(arc_points(center, radius, from, to), stroke));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn small_arc(
+    painter: &Painter,
+    rect: Rect,
+    x: f32,
+    y: f32,
+    radius: f32,
+    from: f32,
+    to: f32,
+    color: Color32,
+) {
+    arc(
+        painter,
         pt(rect, x, y),
         rect.width() * radius / 24.0,
         from.to_radians(),
@@ -73,18 +106,42 @@ pub fn logo(painter: &Painter, rect: Rect, fg: Color32, bg: Color32, progress: f
 }
 
 pub fn check(painter: &Painter, rect: Rect, color: Color32) {
-    polyline(painter, rect, &[(5.0, 12.5), (10.0, 17.5), (19.0, 7.0)], color, false);
+    polyline(
+        painter,
+        rect,
+        &[(5.0, 12.5), (10.0, 17.5), (19.0, 7.0)],
+        color,
+        false,
+    );
 }
 
 pub fn download(painter: &Painter, rect: Rect, color: Color32) {
     polyline(painter, rect, &[(12.0, 4.0), (12.0, 15.0)], color, false);
-    polyline(painter, rect, &[(7.5, 10.5), (12.0, 15.0), (16.5, 10.5)], color, false);
-    polyline(painter, rect, &[(5.0, 17.0), (5.0, 20.0), (19.0, 20.0), (19.0, 17.0)], color, false);
+    polyline(
+        painter,
+        rect,
+        &[(7.5, 10.5), (12.0, 15.0), (16.5, 10.5)],
+        color,
+        false,
+    );
+    polyline(
+        painter,
+        rect,
+        &[(5.0, 17.0), (5.0, 20.0), (19.0, 20.0), (19.0, 17.0)],
+        color,
+        false,
+    );
 }
 
 pub fn refresh(painter: &Painter, rect: Rect, color: Color32) {
-    arc(painter, rect, 12.0, 12.0, 7.0, -50.0, 230.0, color);
-    polyline(painter, rect, &[(12.5, 2.5), (16.0, 5.5), (12.5, 8.5)], color, false);
+    small_arc(painter, rect, 12.0, 12.0, 7.0, -50.0, 230.0, color);
+    polyline(
+        painter,
+        rect,
+        &[(12.5, 2.5), (16.0, 5.5), (12.5, 8.5)],
+        color,
+        false,
+    );
 }
 
 pub fn warning(painter: &Painter, rect: Rect, color: Color32) {
@@ -103,7 +160,14 @@ pub fn shield(painter: &Painter, rect: Rect, color: Color32) {
     polyline(
         painter,
         rect,
-        &[(12.0, 3.0), (19.0, 6.0), (19.0, 11.5), (12.0, 21.0), (5.0, 11.5), (5.0, 6.0)],
+        &[
+            (12.0, 3.0),
+            (19.0, 6.0),
+            (19.0, 11.5),
+            (12.0, 21.0),
+            (5.0, 11.5),
+            (5.0, 6.0),
+        ],
         color,
         true,
     );
@@ -111,33 +175,70 @@ pub fn shield(painter: &Painter, rect: Rect, color: Color32) {
 
 pub fn shield_check(painter: &Painter, rect: Rect, color: Color32) {
     shield(painter, rect, color);
-    polyline(painter, rect, &[(8.5, 12.0), (11.0, 14.5), (15.5, 9.5)], color, false);
+    polyline(
+        painter,
+        rect,
+        &[(8.5, 12.0), (11.0, 14.5), (15.5, 9.5)],
+        color,
+        false,
+    );
 }
 
 pub fn package(painter: &Painter, rect: Rect, color: Color32) {
     polyline(
         painter,
         rect,
-        &[(12.0, 3.0), (20.0, 7.5), (20.0, 16.5), (12.0, 21.0), (4.0, 16.5), (4.0, 7.5)],
+        &[
+            (12.0, 3.0),
+            (20.0, 7.5),
+            (20.0, 16.5),
+            (12.0, 21.0),
+            (4.0, 16.5),
+            (4.0, 7.5),
+        ],
         color,
         true,
     );
-    polyline(painter, rect, &[(4.0, 7.5), (12.0, 12.0), (20.0, 7.5)], color, false);
+    polyline(
+        painter,
+        rect,
+        &[(4.0, 7.5), (12.0, 12.0), (20.0, 7.5)],
+        color,
+        false,
+    );
     polyline(painter, rect, &[(12.0, 12.0), (12.0, 21.0)], color, false);
 }
 
 pub fn arrow_left(painter: &Painter, rect: Rect, color: Color32) {
     polyline(painter, rect, &[(19.0, 12.0), (5.0, 12.0)], color, false);
-    polyline(painter, rect, &[(10.0, 7.0), (5.0, 12.0), (10.0, 17.0)], color, false);
+    polyline(
+        painter,
+        rect,
+        &[(10.0, 7.0), (5.0, 12.0), (10.0, 17.0)],
+        color,
+        false,
+    );
 }
 
 pub fn external(painter: &Painter, rect: Rect, color: Color32) {
-    polyline(painter, rect, &[(14.0, 4.0), (20.0, 4.0), (20.0, 10.0)], color, false);
+    polyline(
+        painter,
+        rect,
+        &[(14.0, 4.0), (20.0, 4.0), (20.0, 10.0)],
+        color,
+        false,
+    );
     polyline(painter, rect, &[(20.0, 4.0), (11.0, 13.0)], color, false);
     polyline(
         painter,
         rect,
-        &[(18.0, 14.0), (18.0, 20.0), (4.0, 20.0), (4.0, 6.0), (10.0, 6.0)],
+        &[
+            (18.0, 14.0),
+            (18.0, 20.0),
+            (4.0, 20.0),
+            (4.0, 6.0),
+            (10.0, 6.0),
+        ],
         color,
         false,
     );
@@ -145,7 +246,7 @@ pub fn external(painter: &Painter, rect: Rect, color: Color32) {
 
 pub fn power(painter: &Painter, rect: Rect, color: Color32) {
     polyline(painter, rect, &[(12.0, 3.5), (12.0, 11.5)], color, false);
-    arc(painter, rect, 12.0, 13.0, 7.5, -50.0, 230.0, color);
+    small_arc(painter, rect, 12.0, 13.0, 7.5, -50.0, 230.0, color);
 }
 
 pub fn gear(painter: &Painter, rect: Rect, color: Color32) {
@@ -156,7 +257,10 @@ pub fn gear(painter: &Painter, rect: Rect, color: Color32) {
         polyline(
             painter,
             rect,
-            &[(12.0 + cos * 6.0, 12.0 + sin * 6.0), (12.0 + cos * 8.6, 12.0 + sin * 8.6)],
+            &[
+                (12.0 + cos * 6.0, 12.0 + sin * 6.0),
+                (12.0 + cos * 8.6, 12.0 + sin * 8.6),
+            ],
             color,
             false,
         );
@@ -170,7 +274,13 @@ pub fn close(painter: &Painter, rect: Rect, color: Color32) {
 
 pub fn clock(painter: &Painter, rect: Rect, color: Color32) {
     circle(painter, rect, 12.0, 12.0, 8.5, color);
-    polyline(painter, rect, &[(12.0, 7.0), (12.0, 12.0), (15.5, 14.0)], color, false);
+    polyline(
+        painter,
+        rect,
+        &[(12.0, 7.0), (12.0, 12.0), (15.5, 14.0)],
+        color,
+        false,
+    );
 }
 
 pub fn info(painter: &Painter, rect: Rect, color: Color32) {
@@ -183,7 +293,14 @@ pub fn folder(painter: &Painter, rect: Rect, color: Color32) {
     polyline(
         painter,
         rect,
-        &[(3.5, 6.5), (9.5, 6.5), (11.5, 9.0), (20.5, 9.0), (20.5, 19.0), (3.5, 19.0)],
+        &[
+            (3.5, 6.5),
+            (9.5, 6.5),
+            (11.5, 9.0),
+            (20.5, 9.0),
+            (20.5, 19.0),
+            (3.5, 19.0),
+        ],
         color,
         true,
     );
@@ -212,7 +329,13 @@ pub fn search(painter: &Painter, rect: Rect, color: Color32) {
 }
 
 pub fn play(painter: &Painter, rect: Rect, color: Color32) {
-    polyline(painter, rect, &[(8.0, 5.5), (19.0, 12.0), (8.0, 18.5)], color, true);
+    polyline(
+        painter,
+        rect,
+        &[(8.0, 5.5), (19.0, 12.0), (8.0, 18.5)],
+        color,
+        true,
+    );
 }
 
 pub fn square(painter: &Painter, rect: Rect, color: Color32) {

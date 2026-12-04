@@ -79,7 +79,9 @@ pub fn normalize_base_url(input: &str) -> Result<String, ApiError> {
     }
     let lower = value.to_ascii_lowercase();
     if !(lower.starts_with("http://") || lower.starts_with("https://")) {
-        return Err(ApiError::local("Адрес должен начинаться с https:// или http://"));
+        return Err(ApiError::local(
+            "Адрес должен начинаться с https:// или http://",
+        ));
     }
     let host = value.split_once("://").map(|(_, rest)| rest).unwrap_or("");
     if host.is_empty() || host.starts_with('/') {
@@ -133,8 +135,15 @@ impl Api {
         })
     }
 
-    fn get_json<T: DeserializeOwned>(&self, path: &str, token: Option<&str>) -> Result<T, ApiError> {
-        let mut request = self.agent.get(&self.url(path)).set("Accept", "application/json");
+    fn get_json<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        token: Option<&str>,
+    ) -> Result<T, ApiError> {
+        let mut request = self
+            .agent
+            .get(&self.url(path))
+            .set("Accept", "application/json");
         if let Some(token) = token {
             request = request.set("Authorization", &format!("Bearer {token}"));
         }
@@ -178,7 +187,13 @@ impl Api {
         struct Body<'a> {
             client_version: &'a str,
         }
-        self.post_json("/api/v1/devices/heartbeat", Some(token), &Body { client_version: CLIENT_VERSION })
+        self.post_json(
+            "/api/v1/devices/heartbeat",
+            Some(token),
+            &Body {
+                client_version: CLIENT_VERSION,
+            },
+        )
     }
 
     /// Назначенные пользователю приложения.
@@ -307,7 +322,9 @@ impl Api {
                 .set("Range", &format!("bytes={have}-"))
                 .set("If-Range", &format!("\"{}\"", file.sha256));
         }
-        let response = request.call().map_err(|err| DownloadError::Api(map_ureq(err)))?;
+        let response = request
+            .call()
+            .map_err(|err| DownloadError::Api(map_ureq(err)))?;
         let status = response.status();
         if status != 200 && status != 206 {
             return Err(DownloadError::Api(ApiError {
@@ -345,9 +362,9 @@ impl Api {
             if cancel.load(Ordering::Relaxed) {
                 return Err(DownloadError::Cancelled);
             }
-            let read = reader
-                .read(&mut buf)
-                .map_err(|err| DownloadError::Api(ApiError::local(format!("Сбой загрузки: {err}"))))?;
+            let read = reader.read(&mut buf).map_err(|err| {
+                DownloadError::Api(ApiError::local(format!("Сбой загрузки: {err}")))
+            })?;
             if read == 0 {
                 break;
             }
@@ -480,8 +497,14 @@ mod tests {
 
     #[test]
     fn base_url_is_validated() {
-        assert_eq!(normalize_base_url(" https://arc.example.org/ ").unwrap(), "https://arc.example.org");
-        assert_eq!(normalize_base_url("http://127.0.0.1:8000").unwrap(), "http://127.0.0.1:8000");
+        assert_eq!(
+            normalize_base_url(" https://arc.example.org/ ").unwrap(),
+            "https://arc.example.org"
+        );
+        assert_eq!(
+            normalize_base_url("http://127.0.0.1:8000").unwrap(),
+            "http://127.0.0.1:8000"
+        );
         assert!(normalize_base_url("").is_err());
         assert!(normalize_base_url("arc.example.org").is_err());
         assert!(normalize_base_url("ftp://arc.example.org").is_err());
@@ -504,14 +527,21 @@ mod tests {
         assert!(safe_filename("..").is_err());
         assert!(safe_filename("   ").is_err());
         assert!(safe_filename("C:demo.exe").is_err());
-        assert!(safe_filename("a\\0b.exe").is_err());
+        assert!(safe_filename("a\u{0}b.exe").is_err());
+        assert!(safe_filename("a\nb.exe").is_err());
     }
 
     #[test]
     fn urls_are_joined_with_the_base() {
         let api = Api::new("https://arc.example.org").unwrap();
-        assert_eq!(api.url("/api/v1/privacy"), "https://arc.example.org/api/v1/privacy");
+        assert_eq!(
+            api.url("/api/v1/privacy"),
+            "https://arc.example.org/api/v1/privacy"
+        );
         assert_eq!(api.url("d/abc"), "https://arc.example.org/d/abc");
-        assert_eq!(api.url("https://cdn.example.org/a.exe"), "https://cdn.example.org/a.exe");
+        assert_eq!(
+            api.url("https://cdn.example.org/a.exe"),
+            "https://cdn.example.org/a.exe"
+        );
     }
 }

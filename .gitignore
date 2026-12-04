@@ -26,6 +26,7 @@ storage/
 # Сборки Windows-клиента
 client/build/
 client/dist/
+client/target/
 client/*.spec
 *.exe
 *.msi

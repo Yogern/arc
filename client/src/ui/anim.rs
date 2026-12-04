@@ -49,7 +49,13 @@ pub fn enter(now: f64, start: f64, delay: f64, duration: f64) -> (f32, f32) {
 }
 
 /// Плавное значение 0..1 для наведения и нажатия (с учётом настройки «Анимации»).
-pub fn smooth(ctx: &eframe::egui::Context, id: Id, target: bool, animations: bool, seconds: f32) -> f32 {
+pub fn smooth(
+    ctx: &eframe::egui::Context,
+    id: Id,
+    target: bool,
+    animations: bool,
+    seconds: f32,
+) -> f32 {
     if !animations {
         return if target { 1.0 } else { 0.0 };
     }

@@ -18,7 +18,8 @@ pub fn store_token(dir: &Path, token: &str) -> Result<(), String> {
     let tmp = dir.join(format!("{FILE_NAME}.tmp"));
     fs::write(&tmp, &blob).map_err(|err| format!("Не удалось сохранить токен: {err}"))?;
     restrict_permissions(&tmp);
-    fs::rename(&tmp, dir.join(FILE_NAME)).map_err(|err| format!("Не удалось сохранить токен: {err}"))
+    fs::rename(&tmp, dir.join(FILE_NAME))
+        .map_err(|err| format!("Не удалось сохранить токен: {err}"))
 }
 
 pub fn load_token(dir: &Path) -> Result<Option<String>, String> {
@@ -133,7 +134,9 @@ mod dpapi {
             )
         };
         if ok == 0 {
-            return Err("Не удалось расшифровать токен: он создан другим пользователем Windows".to_owned());
+            return Err(
+                "Не удалось расшифровать токен: он создан другим пользователем Windows".to_owned(),
+            );
         }
         Ok(copy_and_free(&mut output))
     }
@@ -142,7 +145,8 @@ mod dpapi {
         if blob.pbData.is_null() || blob.cbData == 0 {
             return Vec::new();
         }
-        let data = unsafe { std::slice::from_raw_parts(blob.pbData, blob.cbData as usize) }.to_vec();
+        let data =
+            unsafe { std::slice::from_raw_parts(blob.pbData, blob.cbData as usize) }.to_vec();
         unsafe { LocalFree(blob.pbData as _) };
         blob.pbData = ptr::null_mut();
         blob.cbData = 0;
@@ -161,7 +165,10 @@ mod tests {
         let dir = env::temp_dir().join(format!("arc-secret-{}", new_device_uid()));
         assert_eq!(load_token(&dir).unwrap(), None);
         store_token(&dir, "секретный-токен-123").unwrap();
-        assert_eq!(load_token(&dir).unwrap().as_deref(), Some("секретный-токен-123"));
+        assert_eq!(
+            load_token(&dir).unwrap().as_deref(),
+            Some("секретный-токен-123")
+        );
         clear_token(&dir).unwrap();
         assert_eq!(load_token(&dir).unwrap(), None);
         clear_token(&dir).unwrap();

@@ -1,6 +1,6 @@
 //! Графический интерфейс клиента ARC: состояние, события, верхняя панель и уведомления.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use eframe::egui;
 
-use crate::api::{ApiError, DownloadError, DownloadOutcome, CLIENT_VERSION};
+use crate::api::{DownloadError, DownloadOutcome, CLIENT_VERSION};
 use crate::config::{self, ClientConfig, ThemeChoice};
 use crate::installer::InstallOutcome;
 use crate::model::{CatalogItem, FileInfo, InstallStatus, PrivacyInfo, RegisterRequest};
@@ -39,14 +39,28 @@ pub enum Tab {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ItemState {
-    Downloading { downloaded: u64, total: u64, speed: f64 },
+    Downloading {
+        downloaded: u64,
+        total: u64,
+        speed: f64,
+    },
     /// Файл скачан и проверен.
-    Ready { path: PathBuf },
-    Installing { path: PathBuf },
+    Ready {
+        path: PathBuf,
+    },
+    Installing {
+        path: PathBuf,
+    },
     /// Установщик запущен через оболочку Windows: завершение подтверждает пользователь.
-    AwaitingConfirmation { path: PathBuf },
-    Installed { path: PathBuf },
-    Failed { message: String },
+    AwaitingConfirmation {
+        path: PathBuf,
+    },
+    Installed {
+        path: PathBuf,
+    },
+    Failed {
+        message: String,
+    },
     Cancelled,
 }
 
@@ -82,36 +96,41 @@ impl Loading {
 }
 
 pub struct ArcApp {
-    pub(crate) service: Service,
-    pub(crate) config: ClientConfig,
-    pub(crate) config_dir: PathBuf,
-    pub(crate) token: Option<String>,
-    pub(crate) screen: Screen,
-    pub(crate) tab: Tab,
-    pub(crate) now: f64,
-    pub(crate) started_at: f64,
-    pub(crate) changed_at: f64,
-    pub(crate) list_shown_at: f64,
-    pub(crate) applied_dark: Option<bool>,
-    pub(crate) privacy: Option<PrivacyInfo>,
-    pub(crate) assignments: Vec<CatalogItem>,
-    pub(crate) catalog: Vec<CatalogItem>,
-    pub(crate) selected: Option<String>,
-    pub(crate) states: HashMap<String, ItemState>,
-    pub(crate) cancels: HashMap<String, Arc<AtomicBool>>,
-    pub(crate) loading: Loading,
-    pub(crate) online: Option<bool>,
-    pub(crate) last_sync: Option<f64>,
-    pub(crate) toasts: Vec<Toast>,
-    pub(crate) toast_seq: u64,
-    pub(crate) server_input: String,
-    pub(crate) code_input: String,
-    pub(crate) name_input: String,
-    pub(crate) consent_checked: bool,
-    pub(crate) error: String,
-    pub(crate) confirm_revoke: bool,
-    pub(crate) confirm_reset: bool,
-    pub(crate) title: String,
+    pub service: Service,
+    pub config: ClientConfig,
+    pub config_dir: PathBuf,
+    pub token: Option<String>,
+    pub screen: Screen,
+    pub tab: Tab,
+    pub now: f64,
+    pub started_at: f64,
+    pub changed_at: f64,
+    pub list_shown_at: f64,
+    pub applied_dark: Option<bool>,
+    pub privacy: Option<PrivacyInfo>,
+    pub assignments: Vec<CatalogItem>,
+    pub catalog: Vec<CatalogItem>,
+    pub selected: Option<String>,
+    pub states: HashMap<String, ItemState>,
+    pub cancels: HashMap<String, Arc<AtomicBool>>,
+    pub loading: Loading,
+    pub online: Option<bool>,
+    pub last_sync: Option<f64>,
+    pub toasts: Vec<Toast>,
+    pub toast_seq: u64,
+    pub server_input: String,
+    pub query: String,
+    pub code_input: String,
+    pub name_input: String,
+    pub consent_checked: bool,
+    pub error: String,
+    pub confirm_revoke: bool,
+    pub confirm_reset: bool,
+    pub confirm_logout: bool,
+    pub title: String,
+    /// Высота карточки на экранах подключения — для центрирования по вертикали.
+    pub card_height: f32,
+    pub card_height_screen: Option<Screen>,
 }
 
 /// Запускает окно клиента.
@@ -141,11 +160,17 @@ pub fn run_gui(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             install_fonts(&cc.egui_ctx);
             Ok(Box::new(ArcApp::new(cc, server_override.clone())) as Box<dyn eframe::App>)
         }),
-    )
+    )?;
+    Ok(())
 }
 
 impl ArcApp {
     fn new(cc: &eframe::CreationContext<'_>, server_override: Option<String>) -> Self {
+        Self::with_context(cc.egui_ctx.clone(), server_override)
+    }
+
+    /// Создаёт приложение без окна: для проверок и снимков интерфейса.
+    pub fn with_context(ctx: egui::Context, server_override: Option<String>) -> Self {
         let config_dir = config::config_dir();
         let mut config = ClientConfig::load(&config_dir);
         if let Some(server) = server_override {
@@ -159,8 +184,8 @@ impl ArcApp {
         } else {
             Screen::Connect
         };
-        let service = Service::new(cc.egui_ctx.clone());
-        let now = cc.egui_ctx.input(|input| input.time);
+        let service = Service::new(ctx.clone());
+        let now = ctx.input(|input| input.time);
         let mut app = Self {
             service,
             config,
@@ -185,13 +210,17 @@ impl ArcApp {
             toasts: Vec::new(),
             toast_seq: 0,
             server_input,
+            query: String::new(),
             code_input: String::new(),
             name_input,
             consent_checked: false,
             error: String::new(),
             confirm_revoke: false,
             confirm_reset: false,
+            confirm_logout: false,
             title: String::new(),
+            card_height: 0.0,
+            card_height_screen: None,
         };
         if app.screen == Screen::Main {
             app.start_session();
@@ -200,6 +229,22 @@ impl ArcApp {
     }
 
     // --- Переходы и служебное ---
+
+    /// Отступ сверху, который центрирует карточку на экране подключения.
+    ///
+    /// Высота карточки известна только после отрисовки, поэтому берётся из
+    /// прошлого кадра; при первом показе карточка рисуется у верхнего края.
+    pub(crate) fn centered_top(&self, ui: &egui::Ui, screen: Screen, min_top: f32) -> f32 {
+        if self.card_height_screen != Some(screen) || self.card_height <= 0.0 {
+            return min_top;
+        }
+        ((ui.available_height() - self.card_height) / 2.0).max(min_top)
+    }
+
+    pub(crate) fn remember_card_height(&mut self, screen: Screen, height: f32) {
+        self.card_height = height;
+        self.card_height_screen = Some(screen);
+    }
 
     pub(crate) fn go(&mut self, screen: Screen) {
         if self.screen == screen {
@@ -219,7 +264,7 @@ impl ArcApp {
         }
     }
 
-    pub(crate) fn toast(&mut self, kind: ToastKind, title: &str, message: &str) {
+    pub fn toast(&mut self, kind: ToastKind, title: &str, message: &str) {
         self.toast_seq += 1;
         self.toasts.push(Toast {
             id: self.toast_seq,
@@ -249,7 +294,8 @@ impl ArcApp {
         };
         if title != self.title {
             self.title = title.clone();
-            self.ctx().send_viewport_cmd(egui::ViewportCommand::SetTitle(title));
+            self.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::Title(title));
         }
     }
 
@@ -306,7 +352,8 @@ impl ArcApp {
     fn on_token_revoked(&mut self) {
         self.forget_token();
         self.go(Screen::Connect);
-        self.error = "Регистрация устройства отозвана. Получите новый код в личном кабинете.".to_owned();
+        self.error =
+            "Регистрация устройства отозвана. Получите новый код в личном кабинете.".to_owned();
     }
 
     // --- Действия пользователя ---
@@ -393,8 +440,10 @@ impl ArcApp {
     }
 
     pub(crate) fn start_install(&mut self, version_id: String, path: PathBuf) {
-        self.states
-            .insert(version_id.clone(), ItemState::Installing { path: path.clone() });
+        self.states.insert(
+            version_id.clone(),
+            ItemState::Installing { path: path.clone() },
+        );
         self.service.send(Task::Install {
             base_url: self.config.server_url.clone(),
             token: self.token.clone(),
@@ -410,7 +459,8 @@ impl ArcApp {
             InstallStatus::InstallerFinished,
             "пользователь подтвердил завершение установки",
         );
-        self.states.insert(version_id, ItemState::Installed { path });
+        self.states
+            .insert(version_id, ItemState::Installed { path });
     }
 
     pub(crate) fn report(&mut self, version_id: &str, status: InstallStatus, detail: &str) {
@@ -439,7 +489,11 @@ impl ArcApp {
     pub(crate) fn sign_out(&mut self) {
         self.forget_token();
         self.go(Screen::Connect);
-        self.toast(ToastKind::Info, "Вы вышли", "Токен устройства удалён с компьютера");
+        self.toast(
+            ToastKind::Info,
+            "Вы вышли",
+            "Токен устройства удалён с компьютера",
+        );
     }
 
     pub(crate) fn reset_settings(&mut self) {
@@ -451,7 +505,11 @@ impl ArcApp {
             ..ClientConfig::default()
         };
         self.save_config();
-        self.toast(ToastKind::Info, "Настройки сброшены", "Адрес сервера и регистрация сохранены");
+        self.toast(
+            ToastKind::Info,
+            "Настройки сброшены",
+            "Адрес сервера и регистрация сохранены",
+        );
     }
 
     // --- События фоновых потоков ---
@@ -476,7 +534,8 @@ impl ArcApp {
                     return;
                 }
                 self.token = Some(reply.token);
-                self.config.heartbeat_interval_seconds = reply.heartbeat_interval_seconds.clamp(15, 3600);
+                self.config.heartbeat_interval_seconds =
+                    reply.heartbeat_interval_seconds.clamp(15, 3600);
                 self.config.heartbeat_enabled = true;
                 if let Some(privacy) = &self.privacy {
                     self.config.consent_version = privacy.consent_version.clone();
@@ -484,7 +543,11 @@ impl ArcApp {
                 self.save_config();
                 self.go(Screen::Main);
                 self.start_session();
-                self.toast(ToastKind::Success, "Устройство зарегистрировано", "Назначенные приложения появятся в списке");
+                self.toast(
+                    ToastKind::Success,
+                    "Устройство зарегистрировано",
+                    "Назначенные приложения появятся в списке",
+                );
             }
             Event::Registered(Err(err)) => {
                 self.loading.register = false;
@@ -547,7 +610,11 @@ impl ArcApp {
                     }
                     Err(DownloadError::Cancelled) => {
                         self.states.insert(version_id, ItemState::Cancelled);
-                        self.toast(ToastKind::Info, "Загрузка отменена", "Скачивание можно продолжить позже");
+                        self.toast(
+                            ToastKind::Info,
+                            "Загрузка отменена",
+                            "Скачивание можно продолжить позже",
+                        );
                     }
                     Err(err) => {
                         self.states.insert(
@@ -556,21 +623,32 @@ impl ArcApp {
                                 message: err.to_string(),
                             },
                         );
-                        self.toast(ToastKind::Error, "Не удалось скачать файл", &err.to_string());
+                        self.toast(
+                            ToastKind::Error,
+                            "Не удалось скачать файл",
+                            &err.to_string(),
+                        );
                     }
                 }
             }
             Event::InstallStarted { version_id } => {
-                if let Some(ItemState::Installing { path }) = self.states.get(&version_id).cloned() {
-                    self.states.insert(version_id, ItemState::Installing { path });
+                if let Some(ItemState::Installing { path }) = self.states.get(&version_id).cloned()
+                {
+                    self.states
+                        .insert(version_id, ItemState::Installing { path });
                 }
             }
             Event::Installed { version_id, result } => match result {
                 Ok(InstallOutcome::Finished { exit_code }) => {
                     let path = self.path_of(&version_id);
                     if exit_code == 0 {
-                        self.states.insert(version_id, ItemState::Installed { path });
-                        self.toast(ToastKind::Success, "Установка завершена", "Установщик закрылся без ошибок");
+                        self.states
+                            .insert(version_id, ItemState::Installed { path });
+                        self.toast(
+                            ToastKind::Success,
+                            "Установка завершена",
+                            "Установщик закрылся без ошибок",
+                        );
                     } else {
                         let message = format!("Установщик завершился с кодом {exit_code}");
                         self.states.insert(
@@ -606,13 +684,21 @@ impl ArcApp {
             Event::Revoked(Ok(())) => {
                 self.forget_token();
                 self.go(Screen::Connect);
-                self.toast(ToastKind::Info, "Регистрация отозвана", "Устройство отключено от сервера");
+                self.toast(
+                    ToastKind::Info,
+                    "Регистрация отозвана",
+                    "Устройство отключено от сервера",
+                );
             }
             Event::Revoked(Err(err)) => {
                 if err.unauthorized() {
                     self.on_token_revoked();
                 } else {
-                    self.toast(ToastKind::Error, "Не удалось отозвать регистрацию", &err.message);
+                    self.toast(
+                        ToastKind::Error,
+                        "Не удалось отозвать регистрацию",
+                        &err.message,
+                    );
                 }
             }
             Event::Heartbeat(Ok(reply)) => {
@@ -657,7 +743,8 @@ impl ArcApp {
         let t = progress(self.now, self.started_at, SPLASH_SECONDS * 0.8);
         let size = 92.0;
         let center = ui.available_size() / 2.0;
-        let rect = egui::Rect::from_center_size(center.into(), egui::vec2(size, size));
+        let rect =
+            egui::Rect::from_center_size(egui::pos2(center.x, center.y), egui::vec2(size, size));
         icons::logo(ui.painter(), rect, p.text, p.layer, ease_in_out_cubic(t));
         let alpha = ease_out_cubic(progress(self.now, self.started_at + 0.25, 0.5));
         ui.painter().text(
@@ -684,10 +771,13 @@ impl ArcApp {
         painter.rect_filled(rect, egui::Rounding::ZERO, p.layer);
         painter.line_segment(
             [rect.left_bottom(), rect.right_bottom()],
-            egui::Stroke::new(1.0, p.border),
+            egui::Stroke::new(1.0_f32, p.border),
         );
         let inner = rect.shrink2(egui::vec2(20.0, 10.0));
-        ui.allocate_ui_at_rect(inner, |ui| {
+        // `new_child` не выделяет место в родителе: высоту шапки уже выделили выше.
+        let mut header_ui = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+        let ui = &mut header_ui;
+        {
             let mut kit = UiKit::new(ui, p, 1.0, self.config.animations);
             kit.row(|kit| {
                 let (logo_rect, _) = kit
@@ -705,21 +795,31 @@ impl ArcApp {
                 };
                 kit.status_dot(dot_color, pulsing);
                 kit.text(label, 400, 13.0, p.text_muted);
-                kit.spacer();
+                kit.spacer_for(&[36.0, 36.0]);
                 if kit
-                    .icon_button("header-refresh", icons::refresh, "Обновить список", !syncing)
+                    .icon_button(
+                        "header-refresh",
+                        icons::refresh,
+                        "Обновить список",
+                        !syncing,
+                    )
                     .clicked()
                 {
                     self.refresh();
                 }
                 if kit
-                    .icon_button("header-settings", icons::gear, "Настройки", self.screen != Screen::Settings)
+                    .icon_button(
+                        "header-settings",
+                        icons::gear,
+                        "Настройки",
+                        self.screen != Screen::Settings,
+                    )
                     .clicked()
                 {
                     self.go(Screen::Settings);
                 }
             });
-        });
+        }
     }
 
     fn draw_toasts(&mut self, ctx: &egui::Context, p: Palette) {
@@ -731,46 +831,50 @@ impl ArcApp {
         egui::Area::new(egui::Id::new("arc-toasts"))
             .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-20.0, -20.0))
             .show(ctx, |ui| {
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::Max), |ui| {
-                    for toast in self.toasts.iter().rev() {
-                        let appear = if animations {
-                            ease_out_cubic(progress(now, toast.created_at, 0.28))
-                        } else {
-                            1.0
+                // Область привязана к правому нижнему углу и растёт вверх за счёт
+                // размера прошлого кадра; компоновка снизу вверх здесь нестабильна.
+                for toast in self.toasts.iter().rev() {
+                    let appear = if animations {
+                        ease_out_cubic(progress(now, toast.created_at, 0.28))
+                    } else {
+                        1.0
+                    };
+                    let vanish = 1.0 - progress(now, toast.created_at + toast.ttl - 0.3, 0.3);
+                    let alpha = appear * vanish;
+                    ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+                        ui.add_space((1.0 - appear) * 36.0);
+                        let (color, soft) = match toast.kind {
+                            ToastKind::Success => (p.ok, p.ok_soft),
+                            ToastKind::Info => (p.info, p.info_soft),
+                            ToastKind::Error => (p.danger, p.danger_soft),
                         };
-                        let vanish = 1.0 - progress(now, toast.created_at + toast.ttl - 0.3, 0.3);
-                        let alpha = appear * vanish;
-                        ui.horizontal(|ui| {
-                            ui.add_space((1.0 - appear) * 36.0);
-                            let (color, soft) = match toast.kind {
-                                ToastKind::Success => (p.ok, p.ok_soft),
-                                ToastKind::Info => (p.info, p.info_soft),
-                                ToastKind::Error => (p.danger, p.danger_soft),
-                            };
-                            let mut kit = UiKit::new(ui, p, alpha, animations);
-                            kit.card().rounding(egui::Rounding::same(12.0)).show(kit.ui, |ui| {
+                        let kit = UiKit::new(ui, p, alpha, animations);
+                        kit.card()
+                            .rounding(egui::Rounding::same(12.0))
+                            .show(kit.ui, |ui| {
                                 ui.set_width(320.0);
-                                let mut kit = UiKit::new(ui, p, alpha, animations);
-                                kit.row(|kit| {
-                                    kit.icon(
-                                        match toast.kind {
-                                            ToastKind::Success => icons::check,
-                                            ToastKind::Info => icons::info,
-                                            ToastKind::Error => icons::warning,
-                                        },
-                                        18.0,
-                                        color,
-                                    );
-                                    kit.text(&toast.title, 600, 14.0, p.text);
+                                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                                    let mut kit = UiKit::new(ui, p, alpha, animations);
+                                    kit.row(|kit| {
+                                        kit.icon(
+                                            match toast.kind {
+                                                ToastKind::Success => icons::check,
+                                                ToastKind::Info => icons::info,
+                                                ToastKind::Error => icons::warning,
+                                            },
+                                            18.0,
+                                            color,
+                                        );
+                                        kit.text(&toast.title, 600, 14.0, p.text);
+                                    });
+                                    let _ = soft;
+                                    if !toast.message.is_empty() {
+                                        kit.paragraph(&toast.message, 400, 13.0, p.text_muted);
+                                    }
                                 });
-                                let _ = soft;
-                                if !toast.message.is_empty() {
-                                    kit.paragraph(&toast.message, 400, 13.0, p.text_muted);
-                                }
                             });
-                        });
-                    }
-                });
+                    });
+                }
             });
     }
 
@@ -785,13 +889,24 @@ impl ArcApp {
 
 impl eframe::App for ArcApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.draw(ctx);
+    }
+}
+
+impl ArcApp {
+    /// Один кадр интерфейса: события, тема, экраны, уведомления.
+    pub fn draw(&mut self, ctx: &egui::Context) {
         while let Some(event) = self.service.try_recv() {
             self.handle(event);
         }
         self.now = ctx.input(|input| input.time);
-        self.toasts.retain(|toast| self.now - toast.created_at < toast.ttl);
+        self.toasts
+            .retain(|toast| self.now - toast.created_at < toast.ttl);
 
-        let system_dark = ctx.style().visuals.dark_mode;
+        let system_dark = ctx
+            .system_theme()
+            .map(|theme| theme == egui::Theme::Dark)
+            .unwrap_or_else(|| ctx.style().visuals.dark_mode);
         let dark = self.is_dark(system_dark);
         if self.applied_dark != Some(dark) {
             apply_style(ctx, dark);
@@ -814,16 +929,19 @@ impl eframe::App for ArcApp {
                 };
                 let alpha = t;
                 ui.add_space((1.0 - t) * 10.0);
-                if matches!(self.screen, Screen::Main | Screen::Detail | Screen::Settings) {
+                if matches!(
+                    self.screen,
+                    Screen::Main | Screen::Detail | Screen::Settings
+                ) {
                     self.draw_header(ui, p);
                 }
-                let available = ui.available_width();
-                let max_width = available.min(920.0);
-                let side = ((available - max_width) / 2.0).max(0.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(side);
-                    ui.vertical(|ui| {
-                        ui.set_width(max_width);
+                // `ui.horizontal` выделяет под строку только высоту кнопки, поэтому
+                // для прокручиваемой области нужна компоновка на всю высоту.
+                let max_width = ui.available_width().min(920.0);
+                ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+                    ui.set_width(max_width);
+                    // Внутри колонки текст выравнивается по левому краю.
+                    ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                         egui::ScrollArea::vertical()
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
@@ -849,21 +967,30 @@ impl eframe::App for ArcApp {
     }
 }
 
-/// Кнопка-действие для карточки приложения.
-pub(crate) fn action_button(kit: &mut UiKit<'_>, id: &str, text: &str, kind: ButtonKind, enabled: bool) -> bool {
-    kit.button(id, text, kind, enabled).clicked()
-}
-
-/// Диалог подтверждения: две кнопки в строке.
-pub(crate) fn confirm_row(kit: &mut UiKit<'_>, id: &str, question: &str, yes: &str, no: &str) -> Option<bool> {
+/// Диалог подтверждения: вопрос и две кнопки под ним.
+pub(crate) fn confirm_row(
+    kit: &mut UiKit<'_>,
+    id: &str,
+    question: &str,
+    yes: &str,
+    no: &str,
+) -> Option<bool> {
     let mut answer = None;
+    kit.paragraph(question, 400, 13.0, kit.p.text_muted);
+    kit.ui.add_space(4.0);
+    let (no_width, yes_width) = (kit.button_width(no), kit.button_width(yes));
     kit.row(|kit| {
-        kit.paragraph(question, 400, 13.0, kit.p.text_muted);
-        kit.spacer();
-        if kit.button((id, "no"), no, ButtonKind::Ghost, true).clicked() {
+        kit.spacer_for(&[no_width, yes_width]);
+        if kit
+            .button((id, "no"), no, ButtonKind::Ghost, true)
+            .clicked()
+        {
             answer = Some(false);
         }
-        if kit.button((id, "yes"), yes, ButtonKind::Danger, true).clicked() {
+        if kit
+            .button((id, "yes"), yes, ButtonKind::Danger, true)
+            .clicked()
+        {
             answer = Some(true);
         }
     });
@@ -879,11 +1006,6 @@ pub(crate) fn error_line(kit: &mut UiKit<'_>, message: &str) {
         kit.icon(icons::warning, 16.0, kit.p.danger);
         kit.paragraph(message, 400, 13.0, kit.p.danger);
     });
-}
-
-/// Проверка, что ошибка пришла не от сервера (сбой сети).
-pub(crate) fn is_network_error(err: &ApiError) -> bool {
-    err.status.is_none()
 }
 
 #[cfg(test)]
@@ -914,10 +1036,14 @@ mod tests {
 
     #[test]
     fn network_errors_have_no_status() {
-        assert!(is_network_error(&ApiError::local("нет связи")));
-        assert!(!is_network_error(&ApiError {
-            status: Some(500),
-            message: "ошибка".to_owned()
-        }));
+        assert_eq!(crate::api::ApiError::local("нет связи").status, None);
+        assert_eq!(
+            crate::api::ApiError {
+                status: Some(500),
+                message: "ошибка".to_owned()
+            }
+            .status,
+            Some(500)
+        );
     }
 }
