@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Подтверждение входа · ARC{% endblock %}
+{% block container_class %} container-narrow{% endblock %}
+{% block content %}
+  <div class="panel glass">
+    <h1>{{ icon('key-round') }}Двухфакторная проверка</h1>
+    <p class="muted">Введите 6-значный код из приложения-аутентификатора или один из резервных кодов.</p>
+    {% if error %}{{ ui.alert(error, 'error') }}{% endif %}
+    <form class="form" method="post" action="/mfa" data-once>
+      {{ csrf_input(auth) }}
+      <input type="hidden" name="next" value="{{ next }}">
+      <div class="field">
+        <label for="code">Код подтверждения</label>
+        <input id="code" type="text" name="code" inputmode="text" autocomplete="one-time-code" required maxlength="32" autofocus class="mono">
+      </div>
+      <button class="btn btn-primary btn-block" type="submit">{{ icon('check') }}<span class="btn-label">Подтвердить</span></button>
+    </form>
+    <form class="form" method="post" action="/logout">{{ csrf_input(auth) }}<button class="btn btn-ghost btn-block" type="submit">Отменить вход</button></form>
+  </div>
+{% endblock %}

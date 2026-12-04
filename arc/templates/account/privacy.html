@@ -1,0 +1,48 @@
+{% extends "account/base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Приватность и данные · ARC{% endblock %}
+{% block heading %}Приватность и данные{% endblock %}
+{% block subheading %}Выгрузите свои данные, отзовите регистрацию устройств или запросите удаление аккаунта.{% endblock %}
+{% block account_content %}
+  <div class="grid-2">
+    <section class="panel glass">
+      <h2>{{ icon('database') }}Ваши данные</h2>
+      <p class="muted">Политика конфиденциальности, редакция {{ notice_version }}.</p>
+      <dl class="defs">
+        <dt>Email</dt><dd>{{ user.email }}</dd>
+        <dt>Имя</dt><dd>{{ user.display_name or '—' }}</dd>
+        <dt>Роль</dt><dd>{{ label('role', user.role) }}</dd>
+        <dt>Создан</dt><dd>{{ user.created_at | dt }}</dd>
+        <dt>IP-адреса</dt><dd>хранятся {{ ip_retention_days }} дн. только для защиты входа и аудита</dd>
+        <dt>Журнал аудита</dt><dd>хранится {{ audit_retention_days }} дн.</dd>
+      </dl>
+      <h3>Данные зарегистрированных устройств</h3>
+      <ul>
+        {% for item in collected_fields %}<li>{{ item }}</li>{% endfor %}
+      </ul>
+      <a class="btn" href="/account/privacy/export">{{ icon('download') }}Выгрузить данные (JSON)</a>
+    </section>
+
+    <section class="panel glass danger-zone">
+      <div class="panel-header"><h2>{{ icon('triangle-alert') }}Удаление данных</h2></div>
+      {% if pending_request %}
+        {{ ui.alert('Запрос на удаление отправлен ' ~ (pending_request.requested_at | dt) ~ '. Владелец каталога обработает его. До этого момента запрос можно отменить.', 'info', 'Запрос ожидает обработки') }}
+        <form method="post" action="/account/privacy/delete-cancel">{{ csrf_input(auth) }}<button class="btn" type="submit">Отменить запрос</button></form>
+      {% else %}
+        <p>Запрос на удаление передаётся владельцу каталога. После обработки будут удалены аккаунт, устройства, назначения и уведомления. Записи аудита сохраняются без вашего email в соответствии с политикой хранения.</p>
+        <form class="form" method="post" action="/account/privacy/delete-request" data-once>
+          {{ csrf_input(auth) }}
+          <div class="field">
+            <label for="note">Комментарий (необязательно)</label>
+            <input id="note" type="text" name="note" maxlength="500">
+          </div>
+          <div class="field">
+            <label for="confirm">Введите слово УДАЛИТЬ для подтверждения</label>
+            <input id="confirm" type="text" name="confirm" required autocomplete="off">
+          </div>
+          <div class="row"><button class="btn btn-danger" type="submit">{{ icon('trash-2') }}<span class="btn-label">Отправить запрос</span></button></div>
+        </form>
+      {% endif %}
+    </section>
+  </div>
+{% endblock %}

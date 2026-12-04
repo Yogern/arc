@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Установка клиента ARC · ARC{% endblock %}
+{% block container_class %} container-medium{% endblock %}
+{% block content %}
+  <div class="panel glass">
+    <h1>{{ icon('download') }}Установка клиента ARC</h1>
+    {% if app %}
+      {{ ui.alert('Приложение «' ~ app.name ~ '» найдено, но для него пока нет опубликованного установщика. Публикация выполняется администратором.', 'warn', 'Установщик не опубликован') }}
+    {% else %}
+      {{ ui.alert('В каталоге нет приложения с именем «' ~ installer_slug ~ '». Администратору нужно добавить карточку клиента и опубликовать подписанный установщик.', 'warn', 'Клиент не найден') }}
+    {% endif %}
+    <p>Клиент ARC — необязательный компонент. Каталог, поиск, карточки приложений и контрольные суммы доступны прямо на сайте без установки.</p>
+    <a class="btn btn-primary" href="/apps">{{ icon('layout-grid') }}Перейти в каталог</a>
+  </div>
+{% endblock %}

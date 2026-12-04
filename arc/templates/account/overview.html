@@ -1,0 +1,74 @@
+{% extends "account/base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Личный кабинет · ARC{% endblock %}
+{% block account_content %}
+  {% if mfa_required and not user.mfa_enabled %}
+    {{ ui.alert('Для роли администратора требуется двухфакторная аутентификация. Настройте её в разделе «Безопасность», иначе панель управления будет недоступна.', 'warn', 'Требуется MFA') }}
+  {% endif %}
+
+  <div class="grid-3">
+    <div class="kv"><span class="kv-label">Назначено приложений</span><span class="kv-value">{{ assigned | length }}</span></div>
+    <div class="kv"><span class="kv-label">Зарегистрировано устройств</span><span class="kv-value">{{ devices | length }}</span></div>
+    <div class="kv"><span class="kv-label">Непрочитанные уведомления</span><span class="kv-value">{{ unread_notifications }}</span></div>
+  </div>
+
+  <section class="section panel glass">
+    <div class="panel-header">
+      <h2>{{ icon('package') }}Назначенные приложения</h2>
+      <a class="btn btn-sm" href="/account/apps">Все</a>
+    </div>
+    {% if assigned %}
+      <div class="grid">
+        {% for item in assigned[:6] %}
+          <a class="card glass" href="/apps/{{ item.app.slug }}">
+            <div class="card-title">{{ item.app.name }}</div>
+            <div class="card-meta">{% if item.version %}{{ item.version.version }}{% else %}Нет опубликованной версии{% endif %}</div>
+            <p class="card-summary">{{ item.assignment.note or 'Назначено администратором. Скачивание и установка — только по вашему решению.' }}</p>
+          </a>
+        {% endfor %}
+      </div>
+    {% else %}
+      {{ ui.alert('Вам пока не назначено ни одного приложения. Когда администратор назначит приложение, здесь появится уведомление.', 'info') }}
+    {% endif %}
+  </section>
+
+  <div class="grid-2 section">
+    <section class="panel glass">
+      <div class="panel-header">
+        <h2>{{ icon('monitor') }}Устройства</h2>
+        <a class="btn btn-sm" href="/account/devices">Управлять</a>
+      </div>
+      {% if devices %}
+        <ul class="list-reset">
+          {% for device in devices %}
+            <li class="row-between">
+              <span>{{ device.name or 'Устройство без имени' }} <span class="muted">{{ device.client_version }}</span></span>
+              {{ ui.badge(state_label(device_states[device.id]), 'ok' if device_states[device.id] == 'online' else 'neutral') }}
+            </li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <p class="muted">Устройства не зарегистрированы.</p>
+      {% endif %}
+    </section>
+
+    <section class="panel glass">
+      <div class="panel-header">
+        <h2>{{ icon('bell') }}Последние уведомления</h2>
+        <a class="btn btn-sm" href="/account/notifications">Все</a>
+      </div>
+      {% if notifications %}
+        <ul class="list-reset">
+          {% for note in notifications %}
+            <li>
+              <strong>{{ note.title }}</strong>
+              <div class="muted small">{{ note.created_at | ago }}</div>
+            </li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <p class="muted">Уведомлений пока нет.</p>
+      {% endif %}
+    </section>
+  </div>
+{% endblock %}

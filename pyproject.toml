@@ -1,0 +1,59 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "arc"
+version = "0.2.0"
+description = "ARC — минималистичный каталог приложений для Windows с публичным магазином и защищённой админ-панелью"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+    "fastapi==0.115.6",
+    "uvicorn==0.34.0",
+    "sqlalchemy==2.0.36",
+    "alembic==1.14.0",
+    "pydantic==2.10.4",
+    "pydantic-settings==2.7.0",
+    "jinja2==3.1.5",
+    "python-multipart==0.0.20",
+    "argon2-cffi==23.1.0",
+    "cryptography==44.0.0",
+    "asn1crypto==1.5.1",
+    "httpx==0.28.1",
+    "segno==1.6.1",
+    "olefile==0.47",
+    "pefile==2024.8.26",
+    "defusedxml==0.7.1",
+]
+
+[project.optional-dependencies]
+postgres = ["psycopg[binary]>=3.2,<4"]
+dev = ["pytest==8.3.4", "ruff==0.8.4"]
+
+[project.scripts]
+arc = "arc.cli:main"
+
+[tool.setuptools]
+packages = ["arc", "arc.routers", "arc.routers.admin", "arc.integrations", "arc.packages", "arcverify"]
+
+[tool.setuptools.package-data]
+arc = ["templates/**/*", "static/**/*"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+extend-exclude = ["arc/static", "alembic/versions"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "C4"]
+ignore = ["B008", "E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["arc", "arcverify", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = ["ignore::DeprecationWarning:starlette.*"]

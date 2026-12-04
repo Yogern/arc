@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Вход · ARC{% endblock %}
+{% block container_class %} container-narrow{% endblock %}
+{% block content %}
+  <div class="panel glass">
+    <h1>Вход в ARC</h1>
+    {% if error %}{{ ui.alert(error, 'error') }}{% endif %}
+    <form class="form" method="post" action="/login" data-once>
+      {{ csrf_input(auth) }}
+      <input type="hidden" name="next" value="{{ next }}">
+      <div class="field">
+        <label for="email">Электронная почта</label>
+        <input id="email" type="email" name="email" value="{{ email or '' }}" autocomplete="username" required maxlength="254" autofocus>
+      </div>
+      <div class="field">
+        <label for="password">Пароль</label>
+        <input id="password" type="password" name="password" autocomplete="current-password" required maxlength="256">
+      </div>
+      <button class="btn btn-primary btn-block" type="submit">{{ icon('log-in') }}<span class="btn-label">Войти</span></button>
+    </form>
+    <p class="muted small">После нескольких неудачных попыток вход временно блокируется. Если вы забыли пароль, обратитесь к владельцу каталога.</p>
+    {% if registration_mode == 'open' %}
+      <hr class="hr">
+      <p>Нет аккаунта? <a href="/register">Зарегистрироваться</a>.</p>
+    {% elif registration_mode == 'invite' %}
+      <p class="muted small">Регистрация выполняется по приглашению администратора.</p>
+    {% endif %}
+  </div>
+{% endblock %}

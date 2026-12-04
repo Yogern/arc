@@ -1,0 +1,46 @@
+{% extends "account/base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Настройки интерфейса · ARC{% endblock %}
+{% block heading %}Настройки интерфейса{% endblock %}
+{% block subheading %}Настройки хранятся в вашем аккаунте и применяются в этом браузере.{% endblock %}
+{% block account_content %}
+  <form class="panel glass form" method="post" action="/account/preferences" data-once>
+    {{ csrf_input(auth) }}
+    <div class="field">
+      <span class="field-label" id="theme-label">Тема оформления</span>
+      <div class="checks" role="radiogroup" aria-labelledby="theme-label">
+        {% for value, text in [('system', 'Как в системе'), ('light', 'Светлая'), ('dark', 'Тёмная')] %}
+          <div class="check"><input type="radio" id="theme-{{ value }}" name="theme" value="{{ value }}"{% if prefs.theme == value %} checked{% endif %}><label for="theme-{{ value }}">{{ text }}</label></div>
+        {% endfor %}
+      </div>
+    </div>
+    <div class="field">
+      <span class="field-label" id="density-label">Плотность интерфейса</span>
+      <div class="checks" role="radiogroup" aria-labelledby="density-label">
+        {% for value, text in [('comfortable', 'Обычная'), ('compact', 'Компактная')] %}
+          <div class="check"><input type="radio" id="density-{{ value }}" name="density" value="{{ value }}"{% if prefs.density == value %} checked{% endif %}><label for="density-{{ value }}">{{ text }}</label></div>
+        {% endfor %}
+      </div>
+    </div>
+    <div class="field">
+      <span class="field-label" id="card-label">Размер карточек</span>
+      <div class="checks" role="radiogroup" aria-labelledby="card-label">
+        {% for value, text in [('small', 'Мелкие'), ('medium', 'Средние'), ('large', 'Крупные')] %}
+          <div class="check"><input type="radio" id="card-{{ value }}" name="card_size" value="{{ value }}"{% if prefs.card_size == value %} checked{% endif %}><label for="card-{{ value }}">{{ text }}</label></div>
+        {% endfor %}
+      </div>
+    </div>
+    <div class="field">
+      <label for="sort">Сортировка каталога по умолчанию</label>
+      <select id="sort" name="sort">
+        {% for value, text in [('new', 'Сначала новые'), ('updated', 'По дате обновления'), ('name', 'По названию')] %}
+          <option value="{{ value }}"{% if prefs.sort == value %} selected{% endif %}>{{ text }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="row">
+      <button class="btn btn-primary" type="submit">{{ icon('save') }}<span class="btn-label">Сохранить</span></button>
+    </div>
+  </form>
+  <p class="muted small">Тему можно также переключить кнопкой в шапке — выбор запомнится в этом браузере.</p>
+{% endblock %}

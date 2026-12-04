@@ -1,0 +1,79 @@
+{% extends "admin/base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Сборка {{ build.version }} · Админ-панель ARC{% endblock %}
+{% block admin_content %}
+  <nav class="breadcrumbs" aria-label="Хлебные крошки"><a href="/admin/builds">Сборки</a>{{ icon('chevron-right') }}<span aria-current="page">{{ build.version }}</span></nav>
+  <div class="page-header">
+    <div>
+      <h1>Сборка {{ build.version }} {{ ui.status_badge('build_status', build.status) }}</h1>
+      <p class="muted">Приложение: {% if app %}<a href="/admin/apps/{{ app.id }}">{{ app.name }}</a>{% else %}—{% endif %}</p>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <section class="panel glass">
+      <h2>Сведения</h2>
+      <dl class="defs">
+        <dt>Статус</dt><dd>{{ ui.status_badge('build_status', build.status) }}</dd>
+        <dt>Создана</dt><dd>{{ build.created_at | dt }}</dd>
+        <dt>Начата</dt><dd>{{ build.started_at | dt }}</dd>
+        <dt>Завершена</dt><dd>{{ build.finished_at | dt }}</dd>
+        <dt>Провайдер</dt><dd>{{ build.ci_provider or '—' }}</dd>
+        <dt>Запуск CI</dt><dd>{% if build.ci_run_url %}<a href="{{ build.ci_run_url }}" rel="noopener noreferrer nofollow" target="_blank">{{ build.ci_run_url }}</a>{% else %}—{% endif %}</dd>
+        <dt>Сообщение CI</dt><dd>{{ build.ci_message or '—' }}</dd>
+        <dt>Автопубликация</dt><dd>{{ 'запрошена' if build.auto_publish else 'нет' }}</dd>
+        <dt>Ожидаемый файл</dt><dd>{{ build.result_filename or '—' }}</dd>
+      </dl>
+      {% if not ci_configured %}{{ ui.alert('CI не подключён: сборка не может быть запущена.', 'warn') }}{% endif %}
+      {% if not worker_alive %}{{ ui.alert('Фоновый обработчик не запущен.', 'warn') }}{% endif %}
+    </section>
+    <section class="panel glass">
+      <h2>Файлы</h2>
+      <h3>Исходники</h3>
+      {% if build.source_artifact %}
+        <p>{{ build.source_artifact.filename }} · {{ build.source_artifact.size | filesize }} · {{ ui.status_badge('artifact_state', build.source_artifact.state) }}</p>
+        <div class="hash">SHA-256: {{ build.source_artifact.sha256 }}</div>
+      {% else %}
+        <p class="muted">—</p>
+      {% endif %}
+      <h3>Результат</h3>
+      {% if build.result_artifact %}
+        {{ ui.file_facts(build.result_artifact, 'build') }}
+        {{ ui.signature_block(build.result_artifact) }}
+        <dl class="defs"><dt>Антивирус</dt><dd>{{ ui.status_badge('av_status', build.result_artifact.av_status) }}</dd></dl>
+      {% else %}
+        <p class="muted">Результат ещё не загружен.</p>
+      {% endif %}
+    </section>
+  </div>
+
+  {% if build.log_excerpt %}
+    <section class="section panel glass">
+      <h2>Фрагмент журнала CI</h2>
+      <pre><code>{{ build.log_excerpt }}</code></pre>
+      <p class="muted small">Журнал очищен от токенов и показывает только последние строки.</p>
+    </section>
+  {% endif %}
+
+  {% if auth.can_write %}
+    <section class="section panel glass">
+      <h2>Действия</h2>
+      <div class="row">
+        {% if build.status == 'failed' %}
+          <form class="inline-form" method="post" action="/admin/builds/{{ build.id }}/retry">{{ csrf_input(auth) }}<button class="btn" type="submit">{{ icon('rotate-ccw') }}Повторить</button></form>
+        {% endif %}
+        {% if build.status == 'pending_review' and build.result_artifact %}
+          <form class="form inline-form" method="post" action="/admin/builds/{{ build.id }}/publish" data-once>
+            {{ csrf_input(auth) }}
+            <div class="field"><label for="changelog">Что нового</label><input id="changelog" type="text" name="changelog" maxlength="5000"></div>
+            <div class="check"><input id="ack_no_av" type="checkbox" name="ack_no_av"><label for="ack_no_av">Публиковать без антивирусной проверки</label></div>
+            <button class="btn btn-primary" type="submit">{{ icon('rocket') }}<span class="btn-label">Опубликовать результат</span></button>
+          </form>
+        {% endif %}
+        {% if build.status in ['failed', 'pending_review', 'success'] %}
+          <form class="inline-form" method="post" action="/admin/builds/{{ build.id }}/delete">{{ csrf_input(auth) }}<button class="btn btn-danger" type="submit">{{ icon('trash-2') }}Удалить</button></form>
+        {% endif %}
+      </div>
+    </section>
+  {% endif %}
+{% endblock %}

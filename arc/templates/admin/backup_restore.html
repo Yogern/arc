@@ -1,0 +1,51 @@
+{% extends "admin/base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Восстановление из копии · Админ-панель ARC{% endblock %}
+{% block admin_content %}
+  <nav class="breadcrumbs" aria-label="Хлебные крошки"><a href="/admin/backups">Резервные копии</a>{{ icon('chevron-right') }}<a href="/admin/backups/{{ backup.id }}">{{ backup.created_at | dt }}</a>{{ icon('chevron-right') }}<span aria-current="page">Восстановление</span></nav>
+  <div class="page-header">
+    <div>
+      <h1>Предпросмотр восстановления</h1>
+      <p class="muted">Целостность копии проверена. Данные ещё не изменены.</p>
+    </div>
+  </div>
+
+  {{ ui.alert('Восстановление перезапишет существующие записи с теми же идентификаторами. Перед изменением worker создаст контрольную копию текущего состояния. Отменить восстановление после запуска нельзя.', 'warn', 'Данные будут перезаписаны') }}
+
+  <div class="grid-2">
+    <section class="panel glass">
+      <h2>Состав копии</h2>
+      <dl class="defs">{% for key, value in preview.counts.items() %}<dt>{{ key }}</dt><dd>{{ value }}</dd>{% endfor %}</dl>
+      <p class="muted">{{ preview.users_note }}</p>
+    </section>
+    <section class="panel glass">
+      <h2>Изменения</h2>
+      <dl class="defs">
+        <dt>Новые приложения</dt><dd>{{ preview.new_apps | length }}{% if preview.new_apps %} — {{ preview.new_apps | join(', ') }}{% endif %}</dd>
+        <dt>Обновляемые</dt><dd>{{ preview.updated_apps | length }}{% if preview.updated_apps %} — {{ preview.updated_apps | join(', ') }}{% endif %}</dd>
+        <dt>Конфликты slug</dt><dd>{{ preview.conflicts | length }}{% if preview.conflicts %} — {{ preview.conflicts | join(', ') }}{% endif %}</dd>
+        <dt>Недостающие файлы</dt><dd>{{ preview.missing_files | length }}{% if preview.missing_files %} — {{ preview.missing_files | join(', ') }}{% endif %}</dd>
+        <dt>Пропущенные назначения</dt><dd>{{ preview.skipped_assignments }}</dd>
+        <dt>Изменяемые настройки</dt><dd>{{ preview.settings_changed | length }}{% if preview.settings_changed %} — {{ preview.settings_changed | join(', ') }}{% endif %}</dd>
+      </dl>
+    </section>
+  </div>
+
+  {% if auth.is_owner %}
+    <section class="section panel glass danger-zone">
+      <div class="panel-header"><h2>Подтверждение</h2></div>
+      {% if not worker_alive %}{{ ui.alert('Фоновый обработчик не запущен: восстановление не выполнится.', 'error') }}{% endif %}
+      <form class="form" method="post" action="/admin/backups/{{ backup.id }}/restore" data-once>
+        {{ csrf_input(auth) }}
+        <div class="field">
+          <label for="confirm">Введите слово {{ restore_phrase }}</label>
+          <input id="confirm" type="text" name="confirm" required autocomplete="off">
+        </div>
+        <div class="row">
+          <button class="btn btn-danger" type="submit">{{ icon('archive-restore') }}<span class="btn-label">Восстановить</span></button>
+          <a class="btn btn-ghost" href="/admin/backups/{{ backup.id }}">Отмена</a>
+        </div>
+      </form>
+    </section>
+  {% endif %}
+{% endblock %}

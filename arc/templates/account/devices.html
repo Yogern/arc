@@ -1,0 +1,90 @@
+{% extends "account/base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Устройства · ARC{% endblock %}
+{% block heading %}Устройства{% endblock %}
+{% block subheading %}Добровольная регистрация: вы видите, какие данные передаются, и можете отозвать её в любой момент.{% endblock %}
+{% block account_content %}
+  <div class="grid-2">
+    <section class="panel glass">
+      <h2>{{ icon('monitor-check') }}Что такое регистрация устройства</h2>
+      <p>Регистрация нужна, чтобы клиент ARC на вашем компьютере мог показывать назначенные вам приложения и сообщать о статусе загрузок. Администратор каталога <strong>не получает</strong> управления вашим компьютером: сервер не отправляет команды, не запускает программы и не передаёт аргументы запуска.</p>
+      <p class="muted">Сервис: ARC. Цель: показ назначенных вам приложений и статуса ваших загрузок.</p>
+      <h3>Передаваемые данные</h3>
+      <ul>
+        {% for item in collected_fields %}<li>{{ item }}</li>{% endfor %}
+      </ul>
+      <p class="muted">Не передаются: содержимое файлов, история браузера, нажатия клавиш, снимки экрана, список установленных программ. Подробнее — в <a href="/privacy">политике конфиденциальности</a> (редакция {{ consent_version }}).</p>
+      <p class="muted">Heartbeat (сообщение «клиент запущен») отправляется раз в {{ heartbeat_interval }} сек. только после регистрации и только пока включён.</p>
+      <div class="note note-warn">
+        {{ icon('info') }} Клиент ARC для Windows ещё не опубликован. API регистрации уже работает; код ниже понадобится клиенту, когда он появится. Вы можете не регистрировать устройства — каталог полностью доступен на сайте.
+      </div>
+    </section>
+
+    <section class="panel glass">
+      <h2>{{ icon('qr-code') }}Код регистрации</h2>
+      <p>Код одноразовый, действует {{ code_ttl_minutes }} минут и привязан к вашему аккаунту. Введите его в клиенте ARC на своём компьютере.</p>
+      <form method="post" action="/account/devices/code" data-once>
+        {{ csrf_input(auth) }}
+        <button class="btn btn-primary" type="submit">{{ icon('key') }}<span class="btn-label">Создать код</span></button>
+      </form>
+      {% if new_code %}
+        <div class="section">
+          <p class="muted">Новый код (показывается один раз):</p>
+          <div class="big-code" id="registration-code">{{ new_code }}</div>
+          <div class="row section-gap">
+            <button class="btn btn-sm" type="button" data-copy="registration-code">{{ icon('copy') }}Скопировать</button>
+          </div>
+        </div>
+      {% endif %}
+    </section>
+  </div>
+
+  <section class="section panel glass">
+    <h2>Зарегистрированные устройства</h2>
+    {% if devices %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Имя</th><th>Версия клиента</th><th>Статус</th><th>Heartbeat</th><th>Зарегистрировано</th><th>Последняя активность</th><th></th></tr>
+          </thead>
+          <tbody>
+            {% for device in devices %}
+              <tr>
+                <td>{{ device.name or 'Без имени' }}</td>
+                <td class="mono">{{ device.client_version or '—' }}</td>
+                <td>
+                  {% set state = device_states[device.id] %}
+                  {% if device.revoked_at %}{{ ui.badge('Отозвано', 'danger', 'ban') }}
+                  {% elif state == 'online' %}{{ ui.badge(state_label(state), 'ok', 'wifi') }}
+                  {% else %}{{ ui.badge(state_label(state), 'neutral', 'wifi-off') }}{% endif %}
+                </td>
+                <td>{{ 'включён' if device.heartbeat_enabled else 'выключен' }}</td>
+                <td class="nowrap">{{ device.registered_at | dt }}</td>
+                <td class="nowrap">{{ device.last_seen_at | ago }}</td>
+                <td class="right">
+                  {% if not device.revoked_at %}
+                    <div class="table-actions">
+                      <form class="inline-form" method="post" action="/account/devices/{{ device.id }}/heartbeat">
+                        {{ csrf_input(auth) }}
+                        <input type="hidden" name="enabled" value="{{ '0' if device.heartbeat_enabled else '1' }}">
+                        <button class="btn btn-sm" type="submit">{{ 'Отключить heartbeat' if device.heartbeat_enabled else 'Включить heartbeat' }}</button>
+                      </form>
+                      <form class="inline-form" method="post" action="/account/devices/{{ device.id }}/revoke">
+                        {{ csrf_input(auth) }}
+                        <button class="btn btn-sm btn-danger" type="submit">{{ icon('ban') }}Отозвать</button>
+                      </form>
+                    </div>
+                  {% else %}
+                    <span class="muted">{{ device.revoked_at | dt }}</span>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      {{ ui.alert('У вас нет зарегистрированных устройств.', 'info') }}
+    {% endif %}
+  </section>
+{% endblock %}

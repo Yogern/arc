@@ -1,0 +1,319 @@
+#!/usr/bin/env python3
+"""Единая точка входа ARC для хостинга Wispbyte.
+
+Панель запускает один основной процесс, поэтому здесь в одном дереве процессов:
+
+1. миграции базы данных (``alembic upgrade head``);
+2. фоновый обработчик задач (``python -m arc.worker``);
+3. веб-сервер (``uvicorn arc.main:app``).
+
+Запуск (команда запуска в панели): ``python deploy/wispbyte/start.py``
+
+Скрипт не требует прав суперпользователя и не меняет систему: он только
+подготавливает каталоги данных, применяет миграции и следит за процессами.
+"""
+
+from __future__ import annotations
+
+import base64
+import os
+import secrets
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+LOG = "[arc]"
+UVICORN_LOG_LEVELS = frozenset({"critical", "error", "warning", "info", "debug", "trace"})
+WORKER_STABLE_SECONDS = 300.0
+STOP_TIMEOUT_SECONDS = 20.0
+
+
+def say(message: str) -> None:
+    print(f"{LOG} {message}", flush=True)
+
+
+def fail(message: str) -> SystemExit:
+    print(f"{LOG} ОШИБКА: {message}", file=sys.stderr, flush=True)
+    return SystemExit(1)
+
+
+def find_root() -> Path:
+    """Корень проекта: ближайший каталог с ``pyproject.toml`` и пакетом ``arc``."""
+    here = Path(__file__).resolve()
+    for candidate in (here.parent, *here.parents):
+        if (candidate / "pyproject.toml").is_file() and (candidate / "arc" / "main.py").is_file():
+            return candidate
+    raise fail("не найден корень проекта ARC (нужны pyproject.toml и arc/main.py)")
+
+
+def env_file(root: Path) -> Path:
+    """Файл с настройками: ``ARC_ENV_FILE`` или ``.env`` в корне проекта."""
+    custom = os.environ.get("ARC_ENV_FILE", "").strip()
+    return Path(custom) if custom else root / ".env"
+
+
+def _env_keys(path: Path) -> set[str]:
+    """Ключи, которые уже заданы в файле настроек (пустые значения тоже считаются)."""
+    keys: set[str] = set()
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return keys
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            continue
+        keys.add(stripped.split("=", 1)[0].strip().upper())
+    return keys
+
+
+def ensure_secrets(root: Path) -> None:
+    """Одноразово создаёт недостающие секреты в ``.env`` (только при ``ARC_AUTO_SECRETS=1``).
+
+    Удобно на хостинге, где нет обычной командной строки. Секреты записываются
+    в файл один раз: повторный запуск их не меняет.
+    """
+    if os.environ.get("ARC_ENV", "development").strip().lower() != "production":
+        return
+    if os.environ.get("ARC_AUTO_SECRETS", "").strip().lower() not in {"1", "true", "yes", "on"}:
+        return
+
+    path = env_file(root)
+    defined = _env_keys(path) | {key.upper() for key in os.environ}
+    generators = {
+        "SECRET_KEY": lambda: secrets.token_urlsafe(48),
+        "APP_ENCRYPTION_KEY": _new_fernet_key,
+        "BACKUP_ENCRYPTION_KEY": lambda: base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii"),
+    }
+    missing = [name for name in generators if name not in defined]
+    if not missing:
+        return
+
+    lines = ["", "# Создано автоматически при первом запуске (ARC_AUTO_SECRETS=1)."]
+    for name in missing:
+        value = generators[name]()
+        os.environ[name] = value
+        lines.append(f"{name}={value}")
+    try:
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write("\n".join(lines) + "\n")
+        os.chmod(path, 0o600)
+    except OSError as exc:
+        raise fail(f"не удалось записать секреты в {path}: {exc}") from exc
+    say(f"созданы секреты ({', '.join(missing)}) и записаны в {path}")
+    say("сохраните резервную копию этого файла: без ключей не расшифровать TOTP и OAuth-токены")
+
+
+def _new_fernet_key() -> str:
+    from cryptography.fernet import Fernet
+
+    return Fernet.generate_key().decode("ascii")
+
+
+def prepare_environment(root: Path) -> dict[str, str]:
+    """Окружение для дочерних процессов и самого скрипта."""
+    os.chdir(root)
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    ensure_secrets(root)
+
+    production = os.environ.get("ARC_ENV", "development").strip().lower() == "production"
+    storage = os.environ.get("STORAGE_DIR", "").strip()
+    if production and storage and not Path(storage).is_absolute():
+        # В production путь к хранилищу должен быть абсолютным: панель может
+        # запускать процесс из другого каталога.
+        absolute = (root / storage).resolve()
+        os.environ["STORAGE_DIR"] = str(absolute)
+        say(f"STORAGE_DIR задан относительно проекта: {absolute}")
+
+    env = dict(os.environ)
+    existing = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = str(root) + (os.pathsep + existing if existing else "")
+    env["PYTHONUNBUFFERED"] = "1"
+    env.setdefault("ARC_ENV_FILE", str(env_file(root)))
+    return env
+
+
+def load_settings():
+    """Настройки приложения: ошибка конфигурации останавливает запуск сразу."""
+    from arc.config import SettingsError
+    from arc.config import load_settings as load
+
+    try:
+        return load()
+    except SettingsError as exc:
+        raise fail(str(exc)) from exc
+
+
+def ensure_directories(root: Path, settings) -> None:
+    """Каталоги, без которых не запустятся хранилище и SQLite."""
+    from sqlalchemy.engine import make_url
+
+    settings.storage_dir.mkdir(parents=True, exist_ok=True)
+    url = make_url(settings.database_url)
+    if url.drivername.startswith("sqlite") and url.database and url.database != ":memory:":
+        database = Path(url.database)
+        if not database.is_absolute():
+            database = root / database
+        database.parent.mkdir(parents=True, exist_ok=True)
+
+
+def listen_port(settings) -> int:
+    """Порт веб-сервера: ``PORT``, затем ``SERVER_PORT`` панели, затем настройка приложения."""
+    for name in ("PORT", "SERVER_PORT"):
+        raw = os.environ.get(name, "").strip()
+        if not raw:
+            continue
+        try:
+            port = int(raw)
+        except ValueError as exc:
+            raise fail(f"переменная {name}={raw!r} не является числом") from exc
+        if not 1 <= port <= 65535:
+            raise fail(f"переменная {name}={port} вне диапазона 1..65535")
+        return port
+    return int(settings.port)
+
+
+def run_step(name: str, command: list[str], env: dict[str, str], root: Path) -> int:
+    shown = command[2:] if command[1:2] == ["-m"] else command[1:]
+    say(f"{name}: {' '.join(shown)}")
+    result = subprocess.run(command, cwd=root, env=env, check=False)
+    if result.returncode != 0:
+        raise fail(f"{name} завершился с кодом {result.returncode}")
+    return result.returncode
+
+
+def bootstrap_owner(env: dict[str, str], root: Path) -> None:
+    """Первый владелец: ``ARC_OWNER_EMAIL`` и ``ARC_OWNER_PASSWORD`` в переменных панели."""
+    email = env.get("ARC_OWNER_EMAIL", "").strip()
+    password = env.get("ARC_OWNER_PASSWORD", "")
+    if not email or not password:
+        return
+    command = [sys.executable, "-m", "arc.cli", "create-owner", "--email", email]
+    say("создание первого владельца")
+    result = subprocess.run(command, cwd=root, env=env, check=False)
+    if result.returncode == 0:
+        say("владелец создан: удалите ARC_OWNER_EMAIL и ARC_OWNER_PASSWORD из настроек панели")
+    elif result.returncode == 1:
+        say("владелец уже существует — параметры ARC_OWNER_* можно удалить")
+    else:
+        raise fail(f"не удалось создать владельца (код {result.returncode})")
+
+
+def uvicorn_command(settings, port: int) -> list[str]:
+    log_level = (os.environ.get("LOG_LEVEL", "") or settings.log_level).strip().lower()
+    if log_level not in UVICORN_LOG_LEVELS:
+        say(f"LOG_LEVEL={log_level!r} не поддерживается uvicorn, использую info")
+        log_level = "info"
+    forwarded = (
+        os.environ.get("ARC_FORWARDED_ALLOW_IPS", "").strip()
+        or settings.trusted_proxies.strip()
+        or "127.0.0.1"
+    )
+    command = [
+        sys.executable,
+        "-m",
+        "uvicorn",
+        "arc.main:app",
+        "--host",
+        os.environ.get("ARC_BIND_HOST", "").strip() or "0.0.0.0",
+        "--port",
+        str(port),
+        "--log-level",
+        log_level,
+        "--proxy-headers",
+        "--forwarded-allow-ips",
+        forwarded,
+    ]
+    if os.environ.get("ARC_ACCESS_LOG", "1").strip().lower() in {"0", "false", "no", "off"}:
+        command.append("--no-access-log")
+    return command
+
+
+def stop_process(process: subprocess.Popen | None, name: str) -> None:
+    if process is None or process.poll() is not None:
+        return
+    say(f"останавливаю {name} (pid {process.pid})")
+    process.terminate()
+    try:
+        process.wait(timeout=STOP_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        say(f"{name} не завершился за {STOP_TIMEOUT_SECONDS:.0f} с — принудительно")
+        process.kill()
+        process.wait()
+
+
+def supervise(server_command: list[str], worker_command: list[str], env: dict[str, str], root: Path) -> int:
+    """Запускает веб-сервер и фоновый обработчик, перезапускает обработчик при сбое."""
+    stopping = False
+
+    def handle(signum: int, _frame: object) -> None:
+        nonlocal stopping
+        stopping = True
+        say(f"получен сигнал {signum}, завершаю работу")
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, handle)
+
+    worker: subprocess.Popen | None = None
+    worker_started = 0.0
+    worker_failures = 0
+    worker_restart_at = 0.0
+    server = subprocess.Popen(server_command, cwd=root, env=env)
+    say(f"веб-сервер запущен (pid {server.pid})")
+    try:
+        while not stopping and server.poll() is None:
+            now = time.monotonic()
+            if worker is None and now >= worker_restart_at:
+                worker = subprocess.Popen(worker_command, cwd=root, env=env)
+                worker_started = now
+                say(f"фоновый обработчик запущен (pid {worker.pid})")
+            elif worker is not None and worker.poll() is not None:
+                code = worker.returncode
+                if now - worker_started >= WORKER_STABLE_SECONDS:
+                    worker_failures = 0
+                worker_failures += 1
+                delay = min(60.0, float(2 ** min(worker_failures, 6)))
+                worker_restart_at = now + delay
+                say(f"фоновый обработчик завершился с кодом {code}; перезапуск через {delay:.0f} с")
+                worker = None
+            time.sleep(0.5)
+    finally:
+        stop_process(server, "веб-сервер")
+        stop_process(worker, "фоновый обработчик")
+
+    if stopping:
+        say("остановлено")
+        return 0
+    code = server.returncode
+    say(f"веб-сервер завершился с кодом {code}")
+    return code if code else 1
+
+
+def main() -> int:
+    root = find_root()
+    env = prepare_environment(root)
+    settings = load_settings()
+    ensure_directories(root, settings)
+    port = listen_port(settings)
+
+    say(f"ARC {settings.arc_env}, Python {sys.version.split()[0]}, каталог {root}")
+    say(f"база данных: {'SQLite' if settings.is_sqlite else 'PostgreSQL'}; хранилище: {settings.storage_dir}")
+    say(f"веб-сервер: порт {port}, публичный адрес {settings.app_base_url}")
+
+    run_step("миграции", [sys.executable, "-m", "alembic", "upgrade", "head"], env, root)
+    run_step("проверка конфигурации", [sys.executable, "-m", "arc.cli", "check-config"], env, root)
+    bootstrap_owner(env, root)
+
+    server_command = uvicorn_command(settings, port)
+    worker_command = [sys.executable, "-m", "arc.worker"]
+    try:
+        return supervise(server_command, worker_command, env, root)
+    except KeyboardInterrupt:
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,117 @@
+{% extends "admin/base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Версия {{ version.version }} · Админ-панель ARC{% endblock %}
+{% block admin_content %}
+  <nav class="breadcrumbs" aria-label="Хлебные крошки">
+    <a href="/admin/apps">Приложения</a>{{ icon('chevron-right') }}
+    {% if app %}<a href="/admin/apps/{{ app.id }}">{{ app.name }}</a>{{ icon('chevron-right') }}{% endif %}
+    <span aria-current="page">{{ version.version }}</span>
+  </nav>
+  <div class="page-header">
+    <div>
+      <h1>Версия {{ version.version }} {{ ui.status_badge('version_status', version.status) }}</h1>
+      <p class="muted">Создана {{ version.created_at | dt }}{% if version.published_at %} · опубликована {{ version.published_at | dt }}{% endif %}</p>
+    </div>
+  </div>
+
+  {% set artifact = version.artifact %}
+  <div class="grid-2">
+    <section class="panel glass">
+      <h2>{{ icon('file-check') }}Файл</h2>
+      {% if artifact %}
+        {{ ui.file_facts(artifact, 'version') }}
+        <dl class="defs">
+          <dt>Состояние</dt><dd>{{ ui.status_badge('artifact_state', artifact.state) }}</dd>
+          <dt>Антивирус</dt><dd>{{ ui.status_badge('av_status', artifact.av_status) }}{% if artifact.av_detail %} <span class="muted">{{ artifact.av_detail }}</span>{% endif %}</dd>
+          {% if artifact.av_checked_at %}<dt>Проверен</dt><dd>{{ artifact.av_checked_at | dt }}</dd>{% endif %}
+          <dt>Источник</dt><dd>{{ artifact.source }}</dd>
+        </dl>
+        {% if not av_configured %}
+          {{ ui.alert('Антивирусный сканер не настроен: статус «проверено» не выставляется. Подключите ClamAV (AV_SCANNER=clamav) или публикуйте осознанно.', 'warn') }}
+        {% endif %}
+        <a class="btn btn-sm" href="/admin/artifacts/{{ artifact.id }}">Подробнее о файле</a>
+      {% else %}
+        {{ ui.alert('К версии не прикреплён файл.', 'warn') }}
+      {% endif %}
+    </section>
+
+    <section class="panel glass">
+      <h2>{{ icon('signature') }}Цифровая подпись</h2>
+      {% if artifact %}
+        {{ ui.signature_block(artifact) }}
+        {{ ui.integrity_note() }}
+      {% else %}
+        <p class="muted">—</p>
+      {% endif %}
+    </section>
+  </div>
+
+  {% if comparison.get('has_previous') %}
+    <section class="section panel glass">
+      <h2>{{ icon('arrow-up-down') }}Сравнение с предыдущей версией {{ comparison.previous.version }}</h2>
+      <dl class="defs">
+        <dt>Размер</dt><dd>{% if comparison.size_delta is not none %}{{ comparison.size_delta | filesize }} (разница){% else %}—{% endif %}</dd>
+        <dt>SHA-256</dt><dd>{{ 'изменился' if comparison.sha_changed else 'не изменился' }}</dd>
+        <dt>Подписант</dt><dd>{{ 'изменился' if comparison.signature_changed else 'не изменился' }}</dd>
+        <dt>Список изменений</dt><dd>{{ 'изменился' if comparison.changelog_changed else 'не изменился' }}</dd>
+        <dt>Windows</dt><dd>{{ 'изменился' if comparison.windows_changed else 'не изменился' }}</dd>
+        <dt>Архитектура</dt><dd>{{ 'изменился' if comparison.arch_changed else 'не изменился' }}</dd>
+      </dl>
+    </section>
+  {% endif %}
+
+  <section class="section panel glass">
+    <h2>{{ icon('pencil') }}Описание версии</h2>
+    <form class="form" method="post" action="/admin/versions/{{ version.id }}/edit" data-once>
+      {{ csrf_input(auth) }}
+      <div class="field"><label for="release_date">Дата выпуска</label><input id="release_date" type="date" name="release_date" value="{{ version.release_date.isoformat() if version.release_date else '' }}"></div>
+      <div class="field"><label for="changelog">Что нового</label><textarea id="changelog" name="changelog" maxlength="5000">{{ version.changelog }}</textarea></div>
+      <div class="field"><label for="notes">Служебные заметки</label><input id="notes" type="text" name="notes" value="{{ version.notes }}" maxlength="2000"></div>
+      <fieldset><legend>Архитектура</legend>
+        <div class="checks">{% for item in architectures %}<div class="check"><input type="checkbox" id="arch-{{ item }}" name="architectures" value="{{ item }}"{% if item in (version.architectures or []) %} checked{% endif %}><label for="arch-{{ item }}">{{ item }}</label></div>{% endfor %}</div>
+      </fieldset>
+      <fieldset><legend>Windows</legend>
+        <div class="checks">{% for item in windows_versions %}<div class="check"><input type="checkbox" id="win-{{ item }}" name="supported_windows" value="{{ item }}"{% if item in (version.supported_windows or []) %} checked{% endif %}><label for="win-{{ item }}">{{ item }}</label></div>{% endfor %}</div>
+      </fieldset>
+      {% if auth.can_write %}<div class="row"><button class="btn btn-primary" type="submit">{{ icon('save') }}<span class="btn-label">Сохранить</span></button></div>{% endif %}
+    </form>
+  </section>
+
+  {% if auth.can_write %}
+    <section class="section panel glass">
+      <h2>{{ icon('rocket') }}Публикация</h2>
+      {% if version.status == 'published' %}
+        <p class="muted">Версия опубликована и доступна по постоянному адресу. Снятие с публикации закрывает доступ к файлу, но история версии сохраняется.</p>
+        <form method="post" action="/admin/versions/{{ version.id }}/unpublish">{{ csrf_input(auth) }}<button class="btn" type="submit">{{ icon('eye-off') }}Снять с публикации</button></form>
+      {% elif artifact %}
+        {% if require_clean_av and artifact.av_status != 'clean' %}
+          {{ ui.alert('Включено требование антивирусной проверки, но файл не имеет статуса «угроз не найдено». Дождитесь сканирования, отключите требование в настройках или подтвердите публикацию без проверки — это будет записано в аудит.', 'warn') }}
+        {% endif %}
+        <form class="form" method="post" action="/admin/versions/{{ version.id }}/publish" data-once>
+          {{ csrf_input(auth) }}
+          {% if require_clean_av and artifact.av_status != 'clean' %}
+            <div class="check"><input id="ack_no_av" type="checkbox" name="ack_no_av"><label for="ack_no_av">Публиковать без антивирусной проверки — под мою ответственность</label></div>
+          {% endif %}
+          <div class="row"><button class="btn btn-primary" type="submit">{{ icon('rocket') }}<span class="btn-label">Опубликовать версию</span></button></div>
+        </form>
+        {% if av_configured %}
+          <form class="section" method="post" action="/admin/versions/{{ version.id }}/scan">{{ csrf_input(auth) }}<button class="btn btn-sm" type="submit">{{ icon('scan') }}Отправить на сканирование</button></form>
+        {% endif %}
+      {% else %}
+        {{ ui.alert('Без файла публикация невозможна.', 'warn') }}
+      {% endif %}
+
+      <hr class="hr">
+      <h3>Удаление версии</h3>
+      <p class="muted">Удалить можно только неопубликованную версию без записей о загрузках и установках. Введите номер версии для подтверждения.</p>
+      <form class="form" method="post" action="/admin/versions/{{ version.id }}/delete" data-once>
+        {{ csrf_input(auth) }}
+        <div class="row">
+          <label class="sr-only" for="delete-confirm">Номер версии</label>
+          <input id="delete-confirm" type="text" name="confirm" placeholder="{{ version.version }}" required>
+          <button class="btn btn-danger" type="submit">{{ icon('trash-2') }}<span class="btn-label">Удалить версию</span></button>
+        </div>
+      </form>
+    </section>
+  {% endif %}
+{% endblock %}

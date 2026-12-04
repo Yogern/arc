@@ -1,0 +1,88 @@
+{% extends "admin/base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Интеграции · Админ-панель ARC{% endblock %}
+{% block admin_content %}
+  <div class="page-header">
+    <div>
+      <h1>Интеграции</h1>
+      <p class="muted">Показано фактическое состояние. Если интеграция не настроена, она отмечена как «не подключено».</p>
+    </div>
+  </div>
+
+  <section class="panel glass">
+    <h2>{{ icon('cloud') }}Google Drive</h2>
+    {% if drive.connected %}
+      {{ ui.alert('Подключён аккаунт ' ~ drive.account ~ ' (' ~ (drive.connected_at | dt) ~ ').', 'success', 'Подключено') }}
+    {% elif drive.configured %}
+      {{ ui.alert('Параметры OAuth заданы, но аккаунт ещё не подключён.', 'warn', 'Не подключено') }}
+    {% else %}
+      {{ ui.alert('Не заданы GOOGLE_CLIENT_ID и GOOGLE_CLIENT_SECRET. Интеграция отключена.', 'warn', 'Не подключено') }}
+    {% endif %}
+    {% if drive.last_error %}<p class="muted">Последняя ошибка: {{ drive.last_error }}</p>{% endif %}
+    <h3>Что будет отправляться</h3>
+    <ul>
+      <li>Резервные копии метаданных каталога и настроек — в папку <code>ARC Backups/ГГГГ/ММ</code>.</li>
+      <li>Манифест с контрольными суммами и версией формата.</li>
+      <li>Пароли, токены, MFA-секреты, исходный код и файлы пакетов не отправляются.</li>
+      <li>Копия шифруется до отправки, если задан <code>BACKUP_ENCRYPTION_KEY</code>.{% if not backup_encryption_ready %} <strong>Сейчас ключ не задан — копии не шифруются.</strong>{% endif %}</li>
+    </ul>
+    <dl class="defs">
+      <dt>Redirect URI</dt><dd>{{ ui.copy_field('google-redirect', redirect_uri, 'Redirect URI для Google OAuth') }}</dd>
+      <dt>Запрашиваемые права</dt><dd class="mono">{{ scopes | join(' ') }}</dd>
+    </dl>
+    <p class="muted small">Укажите redirect URI в настройках OAuth-клиента Google. Refresh token хранится на сервере в зашифрованном виде (ключ APP_ENCRYPTION_KEY).</p>
+    {% if auth.is_owner %}
+      <div class="row">
+        {% if drive.configured and not drive.connected %}
+          <form class="inline-form" method="post" action="/admin/integrations/google/connect">{{ csrf_input(auth) }}<button class="btn btn-primary" type="submit">{{ icon('plug-zap') }}Подключить Google Drive</button></form>
+        {% endif %}
+        {% if drive.connected %}
+          <form class="inline-form" method="post" action="/admin/integrations/google/check">{{ csrf_input(auth) }}<button class="btn" type="submit">{{ icon('refresh-cw') }}Проверить подключение</button></form>
+          <form class="inline-form" method="post" action="/admin/integrations/google/disconnect">{{ csrf_input(auth) }}<button class="btn btn-danger" type="submit">{{ icon('plug') }}Отключить</button></form>
+        {% endif %}
+      </div>
+    {% else %}
+      <p class="muted">Подключать и отключать интеграции может только владелец.</p>
+    {% endif %}
+  </section>
+
+  <div class="grid-2 section">
+    <section class="panel glass">
+      <h2>{{ icon('hammer') }}Сборка в CI</h2>
+      {% if ci.configured %}
+        {{ ui.alert('Подключено: ' ~ ci.provider, 'success') }}
+        <p class="muted">Webhook: <code>{{ ci.webhook_url }}</code></p>
+      {% else %}
+        {{ ui.alert('Не подключено: не заданы CI_WEBHOOK_URL, CI_WEBHOOK_SECRET, CI_CALLBACK_SECRET. Сборка на сервере отключена; загружайте готовые пакеты.', 'warn') }}
+      {% endif %}
+      <p class="muted small">Сборка выполняется во внешнем изолированном окружении без производственных секретов. Веб-сервер только принимает готовый пакет в карантин.</p>
+    </section>
+
+    <section class="panel glass">
+      <h2>{{ icon('shield') }}Антивирус</h2>
+      {% if av.configured %}
+        {{ ui.alert('Подключён сканер ' ~ av.scanner ~ ' (' ~ av.host ~ ':' ~ av.port ~ ').', 'success') }}
+      {% else %}
+        {{ ui.alert('Не подключено: AV_SCANNER=none. Статус «проверено» не выставляется; публикация требует явного подтверждения.', 'warn') }}
+      {% endif %}
+    </section>
+
+    <section class="panel glass">
+      <h2>{{ icon('mail') }}Почта (SMTP)</h2>
+      {% if smtp.configured %}
+        {{ ui.alert('Настроена отправка через ' ~ smtp.host, 'success') }}
+      {% else %}
+        {{ ui.alert('Не подключено: SMTP_HOST и SMTP_FROM не заданы. Уведомления видны только в аккаунте.', 'warn') }}
+      {% endif %}
+    </section>
+
+    <section class="panel glass">
+      <h2>{{ icon('server') }}Фоновый обработчик</h2>
+      {% if worker_alive %}
+        {{ ui.alert('Работает. Последняя активность: ' ~ (worker_seen | ago), 'success') }}
+      {% else %}
+        {{ ui.alert('Не запущен. Запустите отдельным процессом: python -m arc.worker', 'warn') }}
+      {% endif %}
+    </section>
+  </div>
+{% endblock %}

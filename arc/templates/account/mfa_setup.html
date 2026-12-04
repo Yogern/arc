@@ -1,0 +1,29 @@
+{% extends "account/base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Настройка MFA · ARC{% endblock %}
+{% block heading %}Двухфакторная аутентификация{% endblock %}
+{% block subheading %}Дополнительный код при входе защищает аккаунт, даже если пароль стал известен постороннему.{% endblock %}
+{% block account_content %}
+  {% if required %}{{ ui.alert('Для администраторов MFA обязателен: без него панель управления недоступна.', 'warn') }}{% endif %}
+  {% if error %}{{ ui.alert(error, 'error') }}{% endif %}
+  <div class="panel glass">
+    <h2>1. Добавьте ключ в приложение-аутентификатор</h2>
+    <p>Подойдёт любое приложение с поддержкой TOTP (Microsoft Authenticator, Google Authenticator, FreeOTP и другие).</p>
+    {% if qr_data_uri %}
+      <img class="qr" src="{{ qr_data_uri }}" alt="QR-код для настройки аутентификатора" width="192" height="192">
+    {% endif %}
+    <p class="muted">Или введите ключ вручную:</p>
+    {{ ui.copy_field('mfa-secret', secret, 'Секретный ключ TOTP') }}
+    <p class="muted small">Строка для otpauth: <code class="hash">{{ uri }}</code></p>
+    <hr class="hr">
+    <h2>2. Подтвердите код</h2>
+    <form class="form" method="post" action="/account/mfa/setup" data-once>
+      {{ csrf_input(auth) }}
+      <div class="field">
+        <label for="code">Код из приложения</label>
+        <input id="code" type="text" name="code" inputmode="numeric" autocomplete="one-time-code" required maxlength="8" class="mono">
+      </div>
+      <div class="row"><button class="btn btn-primary" type="submit">{{ icon('shield-check') }}<span class="btn-label">Включить MFA</span></button></div>
+    </form>
+  </div>
+{% endblock %}

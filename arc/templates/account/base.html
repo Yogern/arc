@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block content %}
+  <div class="page-header">
+    <div>
+      <h1>{% block heading %}Личный кабинет{% endblock %}</h1>
+      <p class="muted">{% block subheading %}{{ user.email }} · {{ label('role', user.role) }}{% endblock %}</p>
+    </div>
+  </div>
+  <nav class="tabs" aria-label="Разделы кабинета">
+    <a href="/account"{% if current_path == '/account' %} aria-current="page"{% endif %}>Обзор</a>
+    <a href="/account/apps"{% if current_path == '/account/apps' %} aria-current="page"{% endif %}>Приложения</a>
+    <a href="/account/devices"{% if current_path == '/account/devices' %} aria-current="page"{% endif %}>Устройства</a>
+    <a href="/account/notifications"{% if current_path == '/account/notifications' %} aria-current="page"{% endif %}>Уведомления</a>
+    <a href="/account/preferences"{% if current_path == '/account/preferences' %} aria-current="page"{% endif %}>Настройки</a>
+    <a href="/account/mfa/setup"{% if current_path.startswith('/account/mfa') %} aria-current="page"{% endif %}>Безопасность</a>
+    <a href="/account/privacy"{% if current_path.startswith('/account/privacy') %} aria-current="page"{% endif %}>Приватность</a>
+  </nav>
+  {% block account_content %}{% endblock %}
+{% endblock %}

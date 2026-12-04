@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Подтверждение пароля · ARC{% endblock %}
+{% block container_class %} container-narrow{% endblock %}
+{% block content %}
+  <div class="panel glass">
+    <h1>{{ icon('lock-keyhole') }}Подтвердите пароль</h1>
+    <p class="muted">Для этой операции нужно повторно ввести пароль. Подтверждение действует 15 минут.</p>
+    {% if error %}{{ ui.alert(error, 'error') }}{% endif %}
+    <form class="form" method="post" action="/reauth" data-once>
+      {{ csrf_input(auth) }}
+      <input type="hidden" name="next" value="{{ next }}">
+      <div class="field">
+        <label for="password">Пароль</label>
+        <input id="password" type="password" name="password" autocomplete="current-password" required maxlength="256" autofocus>
+      </div>
+      <button class="btn btn-primary btn-block" type="submit">{{ icon('check') }}<span class="btn-label">Подтвердить</span></button>
+    </form>
+    <a class="btn btn-ghost btn-block" href="{{ next }}">Вернуться</a>
+  </div>
+{% endblock %}

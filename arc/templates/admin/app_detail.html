@@ -1,0 +1,234 @@
+{% extends "admin/base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}{{ app.name }} · Админ-панель ARC{% endblock %}
+{% block admin_content %}
+  <nav class="breadcrumbs" aria-label="Хлебные крошки"><a href="/admin/apps">Приложения</a>{{ icon('chevron-right') }}<span aria-current="page">{{ app.name }}</span></nav>
+  <div class="page-header">
+    <div>
+      <h1>{{ app.name }} {{ ui.status_badge('app_status', app.status) }}</h1>
+      <p class="muted">Slug: <code>{{ app.slug }}</code> · категория: {{ app.category }} · обновлено {{ app.updated_at | dt }}</p>
+    </div>
+    <div class="actions">
+      {% if app.status == 'published' %}<a class="btn" href="/apps/{{ app.slug }}" target="_blank" rel="noopener">{{ icon('external-link') }}Страница</a>{% endif %}
+    </div>
+  </div>
+
+  <section class="panel glass">
+    <h2>{{ icon('file-text') }}Карточка</h2>
+    <form class="form" method="post" action="/admin/apps/{{ app.id }}/edit" data-once>
+      {{ csrf_input(auth) }}
+      <div class="form-row">
+        <div class="field"><label for="name">Название</label><input id="name" type="text" name="name" value="{{ app.name }}" required maxlength="120"></div>
+        <div class="field"><label for="slug">Slug</label><input id="slug" type="text" name="slug" value="{{ app.slug }}" required maxlength="64" pattern="[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?"></div>
+        <div class="field">
+          <label for="category">Категория</label>
+          <select id="category" name="category">{% for item in categories %}<option value="{{ item }}"{% if app.category == item %} selected{% endif %}>{{ item }}</option>{% endfor %}</select>
+        </div>
+      </div>
+      <div class="field"><label for="summary">Краткое описание</label><input id="summary" type="text" name="summary" value="{{ app.summary }}" maxlength="300"></div>
+      <div class="field"><label for="description">Полное описание</label><textarea id="description" name="description" maxlength="20000">{{ app.description }}</textarea></div>
+      <div class="form-row">
+        <div class="field"><label for="publisher">Издатель</label><input id="publisher" type="text" name="publisher" value="{{ app.publisher }}" maxlength="160"></div>
+        <div class="field"><label for="license">Лицензия</label><input id="license" type="text" name="license" value="{{ app.license }}" maxlength="200"></div>
+        <div class="field"><label for="website_url">Официальный сайт</label><input id="website_url" type="url" name="website_url" value="{{ app.website_url }}" maxlength="500"></div>
+      </div>
+      <fieldset><legend>Архитектура</legend>
+        <div class="checks">{% for item in architectures %}<div class="check"><input type="checkbox" id="edit-arch-{{ item }}" name="architectures" value="{{ item }}"{% if item in (app.architectures or []) %} checked{% endif %}><label for="edit-arch-{{ item }}">{{ item }}</label></div>{% endfor %}</div>
+      </fieldset>
+      <fieldset><legend>Поддерживаемые версии Windows</legend>
+        <div class="checks">{% for item in windows_versions %}<div class="check"><input type="checkbox" id="edit-win-{{ item }}" name="supported_windows" value="{{ item }}"{% if item in (app.supported_windows or []) %} checked{% endif %}><label for="edit-win-{{ item }}">{{ item }}</label></div>{% endfor %}</div>
+      </fieldset>
+      <div class="check"><input id="edit-publisher_verified" type="checkbox" name="publisher_verified"{% if app.publisher_verified %} checked{% endif %}><label for="edit-publisher_verified">Издатель подтверждён</label></div>
+      {% if auth.can_write %}<div class="row"><button class="btn btn-primary" type="submit">{{ icon('save') }}<span class="btn-label">Сохранить</span></button></div>{% endif %}
+    </form>
+  </section>
+
+  <section class="section panel glass">
+    <h2>{{ icon('scale') }}Права распространения</h2>
+    <p class="muted">Текущий режим: <strong>{{ 'собственный или лицензированный файл' if app.distribution_rights == 'own' else 'только официальный источник' }}</strong>.
+      {% if app.rights_confirmed_at %}Подтверждено {{ app.rights_confirmed_at | dt }}.{% else %}Не подтверждено.{% endif %}</p>
+    {% if app.rights_note %}<p class="muted">Основание: {{ app.rights_note }}</p>{% endif %}
+    {% if auth.can_write %}
+      <form class="form" method="post" action="/admin/apps/{{ app.id }}/rights" data-once>
+        {{ csrf_input(auth) }}
+        <div class="field">
+          <label for="rights-mode">Режим</label>
+          <select id="rights-mode" name="distribution_rights">
+            <option value="own"{% if app.distribution_rights == 'own' %} selected{% endif %}>Собственный или лицензированный файл</option>
+            <option value="official_only"{% if app.distribution_rights == 'official_only' %} selected{% endif %}>Только официальный источник</option>
+          </select>
+        </div>
+        <div class="field"><label for="rights_note">Основание</label><input id="rights_note" type="text" name="rights_note" value="{{ app.rights_note }}" maxlength="500" placeholder="Лицензия, договор или письменное разрешение"></div>
+        <div class="check"><input id="rights_confirm" type="checkbox" name="rights_confirm"><label for="rights_confirm">Подтверждаю право распространять пакет</label></div>
+        <div class="row"><button class="btn" type="submit">{{ icon('check') }}<span class="btn-label">Обновить права</span></button></div>
+      </form>
+    {% endif %}
+  </section>
+
+  <section class="section panel glass">
+    <div class="panel-header">
+      <h2>{{ icon('layers') }}Версии</h2>
+    </div>
+    {% if versions %}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Версия</th><th>Статус</th><th>Файл</th><th class="num">Размер</th><th>Антивирус</th><th>Опубликована</th><th></th></tr></thead>
+          <tbody>
+            {% for version in versions %}
+              <tr>
+                <td><strong>{{ version.version }}</strong></td>
+                <td>{{ ui.status_badge('version_status', version.status) }}</td>
+                <td class="truncate">{{ version.artifact.filename if version.artifact else '—' }}</td>
+                <td class="num">{{ version.artifact.size | filesize if version.artifact else '—' }}</td>
+                <td>{% if version.artifact %}{{ ui.status_badge('av_status', version.artifact.av_status) }}{% endif %}</td>
+                <td class="nowrap">{{ version.published_at | dt }}</td>
+                <td class="right"><a class="btn btn-sm" href="/admin/versions/{{ version.id }}">Открыть</a></td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="muted">Версий пока нет.</p>
+    {% endif %}
+
+    {% if auth.can_write %}
+      <hr class="hr">
+      <h3>Добавить версию</h3>
+      {% if app.distribution_rights != 'own' or not app.rights_confirmed_at %}
+        {{ ui.alert('Загрузка файлов запрещена: сначала подтвердите право распространения выше.', 'warn') }}
+      {% else %}
+        <form class="form" method="post" action="/admin/apps/{{ app.id }}/versions/new" enctype="multipart/form-data" data-once>
+          {{ csrf_input(auth) }}
+          <div class="form-row">
+            <div class="field"><label for="version">Номер версии</label><input id="version" type="text" name="version" required maxlength="60" placeholder="1.2.0"></div>
+            <div class="field"><label for="release_date">Дата выпуска</label><input id="release_date" type="date" name="release_date"></div>
+          </div>
+          <div class="field">
+            <label for="version-file">Файл пакета</label>
+            <input id="version-file" type="file" name="file" accept=".msi,.msix,.msixbundle,.exe,.zip">
+            <span class="hint">Форматы: {{ allowed_extensions | join(', ') }}. Максимум {{ max_upload_mb }} МБ. Файл попадёт в карантин до публикации.</span>
+          </div>
+          {% if available_artifacts %}
+            <div class="field">
+              <label for="artifact_id">Или выберите файл из карантина</label>
+              <select id="artifact_id" name="artifact_id">
+                <option value="">— не выбрано —</option>
+                {% for artifact in available_artifacts %}
+                  <option value="{{ artifact.id }}">{{ artifact.filename }} · {{ artifact.size | filesize }} · {{ artifact.sha256 | short_hash(10) }}</option>
+                {% endfor %}
+              </select>
+            </div>
+          {% endif %}
+          <div class="field"><label for="changelog">Что нового</label><textarea id="changelog" name="changelog" maxlength="5000"></textarea></div>
+          <div class="field"><label for="notes">Служебные заметки</label><input id="notes" type="text" name="notes" maxlength="2000"></div>
+          <fieldset><legend>Архитектура версии</legend>
+            <div class="checks">{% for item in architectures %}<div class="check"><input type="checkbox" id="v-arch-{{ item }}" name="architectures" value="{{ item }}"><label for="v-arch-{{ item }}">{{ item }}</label></div>{% endfor %}</div>
+          </fieldset>
+          <fieldset><legend>Windows</legend>
+            <div class="checks">{% for item in windows_versions %}<div class="check"><input type="checkbox" id="v-win-{{ item }}" name="supported_windows" value="{{ item }}"><label for="v-win-{{ item }}">{{ item }}</label></div>{% endfor %}</div>
+          </fieldset>
+          <div class="row"><button class="btn btn-primary" type="submit">{{ icon('plus') }}<span class="btn-label">Создать версию</span></button></div>
+        </form>
+      {% endif %}
+    {% endif %}
+  </section>
+
+  <section class="section panel glass">
+    <h2>{{ icon('image') }}Изображения</h2>
+    {% if assets %}
+      <div class="screenshots">
+        {% for asset in assets %}
+          <figure class="figure">
+            <img class="screenshot" src="{{ media_url(asset) }}" alt="{{ asset.kind }} {{ app.name }}" loading="lazy">
+            <figcaption class="row-between">
+              <span class="muted small">{{ 'Значок' if asset.kind == 'icon' else 'Снимок' }} · {{ asset.size | filesize }}</span>
+              {% if auth.can_write %}
+                <form class="inline-form" method="post" action="/admin/assets/{{ asset.id }}/delete">{{ csrf_input(auth) }}<button class="btn btn-sm btn-danger" type="submit">Удалить</button></form>
+              {% endif %}
+            </figcaption>
+          </figure>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="muted">Изображений нет.</p>
+    {% endif %}
+    {% if auth.can_write %}
+      <form class="form" method="post" action="/admin/apps/{{ app.id }}/assets" enctype="multipart/form-data" data-once>
+        {{ csrf_input(auth) }}
+        <div class="form-row">
+          <div class="field">
+            <label for="asset-kind">Тип</label>
+            <select id="asset-kind" name="kind"><option value="screenshot">Снимок экрана</option><option value="icon">Значок приложения</option></select>
+          </div>
+          <div class="field">
+            <label for="asset-file">Файл (PNG, JPEG, WebP, SVG)</label>
+            <input id="asset-file" type="file" name="file" accept=".png,.jpg,.jpeg,.webp,.svg" required>
+          </div>
+        </div>
+        <div class="row"><button class="btn" type="submit">{{ icon('upload') }}<span class="btn-label">Загрузить</span></button></div>
+      </form>
+    {% endif %}
+  </section>
+
+  <section class="section panel glass">
+    <h2>{{ icon('user-check') }}Назначения</h2>
+    {% if assignments %}
+      <ul class="list-reset">
+        {% for assignment in assignments %}
+          <li class="row-between"><span class="mono">{{ assignment.id | short_hash(10) }}</span><span class="muted">с {{ assignment.created_at | dt }}</span></li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="muted">Активных назначений нет.</p>
+    {% endif %}
+    <a class="btn btn-sm" href="/admin/assignments">Управлять назначениями</a>
+  </section>
+
+  <section class="section panel glass danger-zone">
+    <div class="panel-header"><h2>{{ icon('triangle-alert') }}Статус и опасные действия</h2></div>
+    {% if not auth.can_write %}
+      <p class="muted">Ваша роль не позволяет изменять статус.</p>
+    {% else %}
+      <div class="row">
+        {% if app.status != 'published' %}
+          <form class="inline-form" method="post" action="/admin/apps/{{ app.id }}/status">{{ csrf_input(auth) }}<input type="hidden" name="action" value="publish"><button class="btn btn-primary" type="submit">{{ icon('rocket') }}Опубликовать</button></form>
+        {% else %}
+          <form class="inline-form" method="post" action="/admin/apps/{{ app.id }}/status">{{ csrf_input(auth) }}<input type="hidden" name="action" value="unpublish"><button class="btn" type="submit">{{ icon('eye-off') }}Снять с публикации</button></form>
+        {% endif %}
+        {% if app.status == 'archived' %}
+          <form class="inline-form" method="post" action="/admin/apps/{{ app.id }}/status">{{ csrf_input(auth) }}<input type="hidden" name="action" value="restore"><button class="btn" type="submit">{{ icon('undo-2') }}Вернуть в черновики</button></form>
+        {% else %}
+          <form class="form inline-form" method="post" action="/admin/apps/{{ app.id }}/status">
+            {{ csrf_input(auth) }}
+            <input type="hidden" name="action" value="archive">
+            <div class="row">
+              <label class="sr-only" for="archive-confirm">Slug для подтверждения архивации</label>
+              <input id="archive-confirm" type="text" name="confirm" placeholder="slug: {{ app.slug }}" required>
+              <button class="btn" type="submit">{{ icon('archive') }}В архив</button>
+            </div>
+          </form>
+        {% endif %}
+      </div>
+      <hr class="hr">
+      <h3>Удаление</h3>
+      {% if delete_blockers %}
+        {{ ui.alert('Удаление невозможно: ' ~ (delete_blockers | join('; ')) ~ '. Используйте архивацию или снимите назначения.', 'warn') }}
+      {% else %}
+        <p class="muted">Удаление удалит карточку, версии и файлы, на которые нет ссылок. Действие необратимо. Введите slug для подтверждения.</p>
+      {% endif %}
+      {% if auth.is_owner %}
+        <form class="form" method="post" action="/admin/apps/{{ app.id }}/delete" data-once>
+          {{ csrf_input(auth) }}
+          <div class="row">
+            <label class="sr-only" for="delete-confirm">Slug для подтверждения удаления</label>
+            <input id="delete-confirm" type="text" name="confirm" placeholder="{{ app.slug }}" required>
+            <button class="btn btn-danger" type="submit">{{ icon('trash-2') }}<span class="btn-label">Удалить приложение</span></button>
+          </div>
+        </form>
+      {% else %}
+        <p class="muted">Удалить приложение может только владелец.</p>
+      {% endif %}
+    {% endif %}
+  </section>
+{% endblock %}

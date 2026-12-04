@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}ARC — каталог приложений для Windows{% endblock %}
+{% block content %}
+  <section class="panel glass hero" aria-labelledby="hero-title">
+    <h1 id="hero-title">Каталог приложений для Windows</h1>
+    <p>Файлы с контрольной суммой SHA-256 и открытыми сведениями о цифровой подписи. Скачивание — только по вашему решению; ARC ничего не устанавливает сам.</p>
+    <form class="search" method="get" action="/apps" role="search">
+      <label class="sr-only" for="home-search">Поиск по каталогу</label>
+      <input id="home-search" type="search" name="q" placeholder="Название, издатель или описание" maxlength="120" autocomplete="off">
+      <button class="btn btn-primary" type="submit">{{ icon('search') }}Найти</button>
+    </form>
+    <div class="row section-gap">
+      <a class="btn btn-sm" href="/apps">{{ icon('layout-grid') }}Весь каталог</a>
+      {% for category in categories[:6] %}
+        <a class="btn btn-sm btn-ghost" href="/apps?category={{ category | urlencode }}">{{ category }}</a>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="latest-title">
+    <div class="panel-header">
+      <h2 id="latest-title">Недавно опубликованные</h2>
+      <span class="muted">Всего в каталоге: {{ total }}</span>
+    </div>
+    {% if items %}
+      <div class="grid">
+        {% for item in items %}{{ ui.app_card(item, favorites, media_url) }}{% endfor %}
+      </div>
+    {% else %}
+      {{ ui.empty_state('Каталог пока пуст', 'Администратор ещё не опубликовал ни одного приложения. Загляните позже или войдите в панель управления, чтобы добавить первое.', 'package') }}
+    {% endif %}
+  </section>
+
+  <section class="section grid-3" aria-label="Как устроен каталог">
+    <div class="panel glass">
+      <h3>{{ icon('fingerprint') }}Проверка файла</h3>
+      <p class="muted">Для каждого файла показаны размер, SHA-256 и результат проверки цифровой подписи. Отсутствие подписи отмечается явно.</p>
+    </div>
+    <div class="panel glass">
+      <h3>{{ icon('user-check') }}Назначение</h3>
+      <p class="muted">Администратор может назначить приложение вашему аккаунту. Оно появится в вашем кабинете — скачивание и установка остаются за вами.</p>
+    </div>
+    <div class="panel glass">
+      <h3>{{ icon('shield-check') }}Устройство</h3>
+      <p class="muted">Регистрация устройства добровольна: вы видите, какие данные передаются, и можете отозвать её в любой момент.</p>
+    </div>
+  </section>
+{% endblock %}

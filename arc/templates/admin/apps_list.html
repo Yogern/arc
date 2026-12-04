@@ -1,0 +1,59 @@
+{% extends "admin/base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Приложения · Админ-панель ARC{% endblock %}
+{% block admin_content %}
+  <div class="page-header">
+    <div>
+      <h1>Приложения</h1>
+      <p class="muted">Карточки, версии и статус публикации.</p>
+    </div>
+    {% if auth.can_write %}<div class="actions"><a class="btn btn-primary" href="/admin/apps/new">{{ icon('plus') }}Новое приложение</a></div>{% endif %}
+  </div>
+
+  <form class="panel glass form" method="get" action="/admin/apps">
+    <div class="filter-bar">
+      <div class="field">
+        <label for="q">Поиск</label>
+        <input id="q" type="search" name="q" value="{{ q }}" maxlength="120" placeholder="Название или slug">
+      </div>
+      <div class="field">
+        <label for="status">Статус</label>
+        <select id="status" name="status">
+          <option value="">Все статусы</option>
+          {% for item in statuses %}
+            <option value="{{ item.value }}"{% if status_filter == item.value %} selected{% endif %}>{{ label('app_status', item.value) }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="row">
+        <button class="btn" type="submit">{{ icon('filter') }}Фильтровать</button>
+        {% if q or status_filter %}<a class="btn btn-ghost" href="/admin/apps">Сбросить</a>{% endif %}
+      </div>
+    </div>
+  </form>
+
+  <section class="section">
+    {% if apps %}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Название</th><th>Slug</th><th>Категория</th><th>Статус</th><th class="num">Версий</th><th>Обновлено</th><th></th></tr></thead>
+          <tbody>
+            {% for app in apps %}
+              <tr>
+                <td><strong>{{ app.name }}</strong></td>
+                <td class="mono">{{ app.slug }}</td>
+                <td>{{ app.category }}</td>
+                <td>{{ ui.status_badge('app_status', app.status) }}</td>
+                <td class="num">{{ version_counts.get(app.id, 0) }}</td>
+                <td class="nowrap">{{ app.updated_at | dt }}</td>
+                <td class="right"><a class="btn btn-sm" href="/admin/apps/{{ app.id }}">Открыть</a></td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      {{ ui.empty_state('Приложений нет', 'Создайте карточку приложения и загрузите пакет.', 'package') }}
+    {% endif %}
+  </section>
+{% endblock %}

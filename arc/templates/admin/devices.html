@@ -1,0 +1,44 @@
+{% extends "admin/base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Устройства · Админ-панель ARC{% endblock %}
+{% block admin_content %}
+  <div class="page-header">
+    <div>
+      <h1>Зарегистрированные устройства</h1>
+      <p class="muted">Устройства регистрируются пользователями добровольно. Администратор видит только переданные данные и может отозвать регистрацию. Управлять компьютерами пользователей нельзя.</p>
+    </div>
+  </div>
+  {% if devices %}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Имя</th><th>Пользователь</th><th>Версия клиента</th><th>Статус</th><th>Heartbeat</th><th>Зарегистрировано</th><th>Активность</th><th></th></tr></thead>
+        <tbody>
+          {% for device in devices %}
+            <tr>
+              <td>{{ device.name or 'Без имени' }}</td>
+              <td>{{ device.user.email if device.user else '—' }}</td>
+              <td class="mono">{{ device.client_version or '—' }}</td>
+              <td>
+                {% set state = device_states[device.id] %}
+                {% if device.revoked_at %}{{ ui.badge('Отозвано', 'danger', 'ban') }}
+                {% elif state == 'online' %}{{ ui.badge(state_label(state), 'ok', 'wifi') }}
+                {% else %}{{ ui.badge(state_label(state), 'neutral', 'wifi-off') }}{% endif %}
+              </td>
+              <td>{{ 'включён' if device.heartbeat_enabled else 'выключен' }}</td>
+              <td class="nowrap">{{ device.registered_at | dt }}</td>
+              <td class="nowrap">{{ device.last_seen_at | ago }}</td>
+              <td class="right">
+                {% if auth.can_write and not device.revoked_at %}
+                  <form class="inline-form" method="post" action="/admin/devices/{{ device.id }}/revoke">{{ csrf_input(auth) }}<button class="btn btn-sm btn-danger" type="submit">Отозвать</button></form>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="muted small">Статус «подключено» означает, что heartbeat был не раньше {{ threshold }} сек. назад. Он не подтверждает присутствие человека за компьютером.</p>
+  {% else %}
+    {{ ui.empty_state('Устройств нет', 'Пользователи регистрируют устройства сами с помощью одноразового кода.', 'monitor') }}
+  {% endif %}
+{% endblock %}

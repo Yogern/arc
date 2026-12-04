@@ -1,0 +1,64 @@
+{% extends "admin/base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Группы · Админ-панель ARC{% endblock %}
+{% block admin_content %}
+  <div class="page-header">
+    <div>
+      <h1>Группы</h1>
+      <p class="muted">Группы упрощают назначение приложений нескольким пользователям.</p>
+    </div>
+  </div>
+  {% if auth.can_write %}
+    <section class="panel glass">
+      <h2>{{ icon('plus') }}Новая группа</h2>
+      <form class="form" method="post" action="/admin/groups/new" data-once>
+        {{ csrf_input(auth) }}
+        <div class="form-row">
+          <div class="field"><label for="name">Название</label><input id="name" type="text" name="name" required maxlength="100"></div>
+          <div class="field"><label for="description">Описание</label><input id="description" type="text" name="description" maxlength="300"></div>
+        </div>
+        <div class="row"><button class="btn btn-primary" type="submit">{{ icon('plus') }}<span class="btn-label">Создать</span></button></div>
+      </form>
+    </section>
+  {% endif %}
+
+  <section class="section stack">
+    {% for group in groups %}
+      <div class="panel glass">
+        <div class="panel-header">
+          <h2>{{ group.name }}</h2>
+          {% if auth.can_write %}
+            <form class="inline-form" method="post" action="/admin/groups/{{ group.id }}/delete">{{ csrf_input(auth) }}<button class="btn btn-sm btn-danger" type="submit">{{ icon('trash-2') }}Удалить группу</button></form>
+          {% endif %}
+        </div>
+        {% if group.description %}<p class="muted">{{ group.description }}</p>{% endif %}
+        <h3>Участники</h3>
+        {% set members = membership.get(group.id, []) %}
+        {% if members %}
+          <ul class="list-reset">
+            {% for member in members %}
+              <li class="row-between">
+                <span>{{ member.email }}</span>
+                {% if auth.can_write %}
+                  <form class="inline-form" method="post" action="/admin/groups/{{ group.id }}/members/{{ member.id }}/remove">{{ csrf_input(auth) }}<button class="btn btn-sm" type="submit">Убрать</button></form>
+                {% endif %}
+              </li>
+            {% endfor %}
+          </ul>
+        {% else %}
+          <p class="muted">Участников нет.</p>
+        {% endif %}
+        {% if auth.can_write %}
+          <form class="form row" method="post" action="/admin/groups/{{ group.id }}/members">
+            {{ csrf_input(auth) }}
+            <label class="sr-only" for="member-{{ group.id }}">Добавить участника</label>
+            <select id="member-{{ group.id }}" name="user_id">{% for item in users %}<option value="{{ item.id }}">{{ item.email }}</option>{% endfor %}</select>
+            <button class="btn" type="submit">{{ icon('user-plus') }}Добавить</button>
+          </form>
+        {% endif %}
+      </div>
+    {% else %}
+      {{ ui.empty_state('Групп нет', 'Создайте группу, чтобы назначать приложения сразу нескольким пользователям.', 'users-round') }}
+    {% endfor %}
+  </section>
+{% endblock %}

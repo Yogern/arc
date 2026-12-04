@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Приглашение · ARC{% endblock %}
+{% block container_class %} container-narrow{% endblock %}
+{% block content %}
+  <div class="panel glass">
+    <h1>Приглашение в ARC</h1>
+    <p class="muted">Аккаунт: <strong>{{ invite.email }}</strong> · роль: {{ label('role', invite.role) }} · ссылка действует до {{ invite.expires_at | dt }}</p>
+    {% if error %}{{ ui.alert(error, 'error') }}{% endif %}
+    <form class="form" method="post" action="/invite/{{ token }}" data-once>
+      {{ csrf_input(auth) }}
+      <div class="field">
+        <label for="display_name">Отображаемое имя</label>
+        <input id="display_name" type="text" name="display_name" value="{{ display_name or '' }}" maxlength="120" autocomplete="name">
+      </div>
+      <div class="field">
+        <label for="password">Пароль</label>
+        <input id="password" type="password" name="password" autocomplete="new-password" required minlength="10" maxlength="256" autofocus>
+        <span class="hint">Не менее 10 символов.</span>
+      </div>
+      <div class="field">
+        <label for="password_confirm">Повторите пароль</label>
+        <input id="password_confirm" type="password" name="password_confirm" autocomplete="new-password" required minlength="10" maxlength="256">
+      </div>
+      <button class="btn btn-primary btn-block" type="submit">{{ icon('user-check') }}<span class="btn-label">Создать аккаунт</span></button>
+    </form>
+  </div>
+{% endblock %}

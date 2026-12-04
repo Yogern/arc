@@ -1,0 +1,73 @@
+{% extends "admin/base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Резервные копии · Админ-панель ARC{% endblock %}
+{% block admin_content %}
+  <div class="page-header">
+    <div>
+      <h1>Резервные копии</h1>
+      <p class="muted">Копия содержит метаданные каталога и настройки. Пароли, токены, MFA-секреты, исходный код и файлы пакетов в копию не попадают.</p>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <section class="panel glass">
+      <h2>{{ icon('database-backup') }}Локальные копии</h2>
+      <dl class="defs">
+        <dt>Расписание</dt><dd>{{ {'off': 'выключено', 'daily': 'ежедневно', 'weekly': 'еженедельно'}.get(schedule, schedule) }}</dd>
+        <dt>Хранится копий</dt><dd>до {{ retention }}</dd>
+        <dt>Список пользователей</dt><dd>{{ 'включён (email, роль, статус)' if include_users else 'не включается' }}</dd>
+        <dt>Шифрование</dt><dd>{{ 'ключ BACKUP_ENCRYPTION_KEY задан' if encryption_ready else 'не настроено — копии не шифруются' }}</dd>
+        <dt>Обработчик</dt><dd>{{ 'работает' if worker_alive else 'не запущен' }}</dd>
+      </dl>
+      {% if not worker_alive %}{{ ui.alert('Без фонового обработчика копии не создаются. Запустите python -m arc.worker.', 'warn') }}{% endif %}
+      {% if auth.is_owner %}
+        <form class="form" method="post" action="/admin/backups/new" data-once>
+          {{ csrf_input(auth) }}
+          <div class="check"><input id="upload" type="checkbox" name="upload"{% if drive.connected %} checked{% endif %}><label for="upload">Отправить копию в Google Drive после создания</label></div>
+          <div class="row"><button class="btn btn-primary" type="submit">{{ icon('save') }}<span class="btn-label">Создать копию</span></button></div>
+        </form>
+      {% else %}
+        <p class="muted">Создавать копии может только владелец.</p>
+      {% endif %}
+    </section>
+
+    <section class="panel glass">
+      <h2>{{ icon('cloud') }}Google Drive</h2>
+      {% if drive.connected %}
+        {{ ui.alert('Подключён аккаунт ' ~ drive.account ~ '. Копии отправляются в папку «ARC Backups/ГГГГ/ММ».', 'success') }}
+      {% elif drive.configured %}
+        {{ ui.alert('Параметры OAuth заданы, но аккаунт не подключён. Откройте «Интеграции», чтобы подключить Google Drive.', 'warn', 'Не подключено') }}
+      {% else %}
+        {{ ui.alert('Google Drive не настроен: не заданы GOOGLE_CLIENT_ID и GOOGLE_CLIENT_SECRET. Копии остаются только локальными.', 'warn', 'Не подключено') }}
+      {% endif %}
+      {% if drive.last_error %}<p class="muted">Последняя ошибка: {{ drive.last_error }}</p>{% endif %}
+      <p class="muted small">Google Drive — дополнительное хранилище копий. Он не заменяет резервную копию базы данных и файлов на вашем сервере.</p>
+      <a class="btn btn-sm" href="/admin/integrations">Настройки интеграций</a>
+    </section>
+  </div>
+
+  <section class="section">
+    {% if backups %}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Создана</th><th>Тип</th><th>Статус</th><th class="num">Размер</th><th>Шифрование</th><th>Google Drive</th><th></th></tr></thead>
+          <tbody>
+            {% for backup in backups %}
+              <tr>
+                <td class="nowrap">{{ backup.created_at | dt }}</td>
+                <td>{{ {'manual': 'ручная', 'scheduled': 'по расписанию', 'pre_restore': 'перед восстановлением'}.get(backup.kind, backup.kind) }}</td>
+                <td>{{ ui.status_badge('backup_status', backup.status) }}</td>
+                <td class="num">{{ backup.size | filesize }}</td>
+                <td>{{ 'да' if backup.encrypted else 'нет' }}</td>
+                <td>{{ 'отправлена' if backup.gdrive_file_id else 'локально' }}</td>
+                <td class="right"><a class="btn btn-sm" href="/admin/backups/{{ backup.id }}">Открыть</a></td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      {{ ui.empty_state('Копий пока нет', 'Создайте первую резервную копию — она появится здесь после обработки задачи.', 'database-backup') }}
+    {% endif %}
+  </section>
+{% endblock %}

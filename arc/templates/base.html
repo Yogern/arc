@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ru" data-theme="{{ prefs.theme }}" data-density="{{ prefs.density }}" data-card="{{ prefs.card_size }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}ARC — каталог приложений для Windows{% endblock %}</title>
+  <meta name="description" content="{% block description %}ARC — минималистичный каталог приложений для Windows: проверенные файлы, контрольные суммы и открытая информация о подписи.{% endblock %}">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/css/arc.css?v={{ asset_version }}">
+  <script src="/static/js/arc.js?v={{ asset_version }}"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Перейти к содержимому</a>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="/" aria-label="ARC — на главную">{{ icon('package') }}<span>ARC</span></a>
+      <button class="btn btn-ghost btn-icon nav-toggle" type="button" data-nav-toggle aria-expanded="false" aria-controls="site-nav" aria-label="Открыть меню">{{ icon('menu') }}</button>
+      <nav class="site-nav" id="site-nav" aria-label="Основная навигация">
+        <a href="/apps"{% if current_path == '/apps' %} aria-current="page"{% endif %}>{{ icon('layout-grid') }}Каталог</a>
+        {% if user %}
+          <a href="/account/notifications"{% if current_path.startswith('/account/notifications') %} aria-current="page"{% endif %}>{{ icon('bell') }}Уведомления{% if unread_notifications %} <span class="badge badge-accent">{{ unread_notifications }}</span>{% endif %}</a>
+          <a href="/account"{% if current_path == '/account' or current_path.startswith('/account/') and not current_path.startswith('/account/notifications') %} aria-current="page"{% endif %}>{{ icon('user') }}Кабинет</a>
+          {% if auth.is_admin %}<a href="/admin"{% if current_path.startswith('/admin') %} aria-current="page"{% endif %}>{{ icon('sliders-horizontal') }}Админ-панель</a>{% endif %}
+          <form class="inline-form" method="post" action="/logout">{{ csrf_input(auth) }}<button class="btn btn-ghost" type="submit">{{ icon('log-out') }}Выйти</button></form>
+        {% else %}
+          <a href="/login"{% if current_path == '/login' %} aria-current="page"{% endif %}>{{ icon('log-in') }}Войти</a>
+        {% endif %}
+        <button class="btn btn-ghost btn-icon" type="button" data-theme-toggle title="Тема оформления" aria-label="Переключить тему">{{ icon('sun-moon') }}</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <div class="container{% block container_class %}{% endblock %}">
+      {% if flashes %}
+        <div class="flashes" role="status" aria-live="polite">
+          {% for flash in flashes %}
+            <div class="alert alert-{{ flash.kind }}">
+              {{ icon('circle-check' if flash.kind == 'success' else ('circle-alert' if flash.kind == 'error' else ('triangle-alert' if flash.kind == 'warn' else 'info'))) }}
+              <div>{{ flash.message }}</div>
+            </div>
+          {% endfor %}
+        </div>
+      {% endif %}
+      {% block content %}{% endblock %}
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>ARC</strong> — каталог приложений для Windows. Файлы публикуются с контрольной суммой и сведениями о подписи.
+        <div class="faint">Версия {{ asset_version }}. ARC не устанавливает программы без явного действия пользователя.</div>
+      </div>
+      <nav class="footer-links" aria-label="Нижняя навигация">
+        <a href="/apps">Каталог</a>
+        <a href="/privacy">Конфиденциальность</a>
+        <a href="/i">Установка клиента</a>
+        <a href="/api/v1/privacy">Сведения для клиента</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

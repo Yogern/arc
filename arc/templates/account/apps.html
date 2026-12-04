@@ -1,0 +1,36 @@
+{% extends "account/base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Назначенные приложения · ARC{% endblock %}
+{% block heading %}Назначенные приложения{% endblock %}
+{% block subheading %}Назначение только показывает приложение в вашем каталоге. ARC не скачивает и не запускает его без вашего действия.{% endblock %}
+{% block account_content %}
+  {% if assigned %}
+    <div class="grid">
+      {% for item in assigned %}
+        {% set version = item.version %}
+        {% set artifact = version.artifact if version else None %}
+        <article class="card glass">
+          <div class="card-title">{{ item.app.name }}</div>
+          <div class="card-meta">
+            {% if version %}{{ ui.badge(version.version, 'accent') }}{% else %}{{ ui.badge('Нет опубликованной версии', 'neutral') }}{% endif %}
+            <span>Назначено {{ item.assignment.created_at | date }}</span>
+          </div>
+          {% if item.assignment.note %}<p class="card-summary">{{ item.assignment.note }}</p>{% endif %}
+          <div class="row">
+            <a class="btn btn-sm" href="/apps/{{ item.app.slug }}">{{ icon('info') }}Карточка</a>
+            {% if artifact and artifact.state == 'public' %}
+              <a class="btn btn-sm btn-primary" href="/apps/{{ item.app.slug }}/download?version={{ version.id }}">{{ icon('download') }}Скачать</a>
+            {% endif %}
+          </div>
+          {% if artifact and artifact.state == 'public' %}
+            <div class="muted small">{{ artifact.filename }} · {{ artifact.size | filesize }}</div>
+            <div class="muted small hash">SHA-256: {{ artifact.sha256 }}</div>
+            {{ ui.copy_field('assigned-' ~ version.id, download_url(artifact), 'Постоянный адрес файла') }}
+          {% endif %}
+        </article>
+      {% endfor %}
+    </div>
+  {% else %}
+    {{ ui.empty_state('Нет назначенных приложений', 'Администратор может назначить вам приложение — тогда оно появится здесь и придёт уведомление.', 'package') }}
+  {% endif %}
+{% endblock %}
