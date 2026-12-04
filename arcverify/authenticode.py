@@ -221,7 +221,9 @@ def _inspect_pe(path: Path) -> SignatureInfo:
             actual = _authenticode_digest(fh, layout, algo_cls())
             if not _const_eq(actual, expected_digest):
                 info.verified = False
-                info.notes.append("Хеш файла не совпадает с подписанным значением: файл изменён после подписи.")
+                info.notes.append(
+                    "Хеш файла не совпадает с подписанным значением: файл изменён после подписи."
+                )
                 return info
 
             ok, note = _verify_signer(parsed, algo_cls)
