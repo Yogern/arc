@@ -1,0 +1,36 @@
+{% extends "admin/base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Запросы на удаление данных · Админ-панель ARC{% endblock %}
+{% block admin_content %}
+  <div class="page-header">
+    <div>
+      <h1>Запросы на удаление данных</h1>
+      <p class="muted">Пользователь может запросить удаление аккаунта. Обработка удаляет персональные данные; записи аудита сохраняются без email.</p>
+    </div>
+  </div>
+  {% if requests %}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Email</th><th>Статус</th><th>Комментарий</th><th>Запрошено</th><th>Обработано</th><th></th></tr></thead>
+        <tbody>
+          {% for row in requests %}
+            <tr>
+              <td>{{ row.email_snapshot or '—' }}</td>
+              <td>{{ ui.badge({'pending': 'Ожидает', 'completed': 'Выполнен', 'cancelled': 'Отменён'}.get(row.status, row.status), 'warn' if row.status == 'pending' else ('ok' if row.status == 'completed' else 'neutral')) }}</td>
+              <td>{{ row.note or '—' }}</td>
+              <td class="nowrap">{{ row.requested_at | dt }}</td>
+              <td class="nowrap">{{ row.processed_at | dt }}</td>
+              <td class="right">
+                {% if row.status == 'pending' and auth.is_owner %}
+                  <form class="inline-form" method="post" action="/admin/deletion-requests/{{ row.id }}/complete">{{ csrf_input(auth) }}<button class="btn btn-sm btn-danger" type="submit">Удалить данные</button></form>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    {{ ui.empty_state('Запросов нет', 'Запросы на удаление появятся здесь, когда пользователи отправят их из кабинета.', 'trash-2') }}
+  {% endif %}
+{% endblock %}

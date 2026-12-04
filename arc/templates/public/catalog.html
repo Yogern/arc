@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Каталог приложений · ARC{% endblock %}
+{% block content %}
+  <div class="page-header">
+    <div>
+      <h1>Каталог</h1>
+      <p class="muted">Найдено приложений: {{ total }}</p>
+    </div>
+  </div>
+
+  <form class="panel glass form" method="get" action="/apps" role="search" aria-label="Фильтры каталога">
+    <div class="filter-bar">
+      <div class="field">
+        <label for="q">Поиск</label>
+        <input id="q" type="search" name="q" value="{{ filters.q }}" maxlength="120" placeholder="Название или издатель">
+      </div>
+      <div class="field">
+        <label for="category">Категория</label>
+        <select id="category" name="category">
+          <option value="">Все категории</option>
+          {% for item in categories %}
+            <option value="{{ item }}"{% if filters.category == item %} selected{% endif %}>{{ item }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="arch">Архитектура</label>
+        <select id="arch" name="arch">
+          <option value="">Любая</option>
+          {% for item in architectures %}
+            <option value="{{ item }}"{% if filters.arch == item %} selected{% endif %}>{{ item }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="windows">Windows</label>
+        <select id="windows" name="windows">
+          <option value="">Любая версия</option>
+          {% for item in windows_versions %}
+            <option value="{{ item }}"{% if filters.windows == item %} selected{% endif %}>{{ item }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="sort">Сортировка</label>
+        <select id="sort" name="sort">
+          <option value="new"{% if filters.sort == 'new' %} selected{% endif %}>Сначала новые</option>
+          <option value="updated"{% if filters.sort == 'updated' %} selected{% endif %}>По дате обновления</option>
+          <option value="name"{% if filters.sort == 'name' %} selected{% endif %}>По названию</option>
+        </select>
+      </div>
+      <div class="row">
+        <button class="btn btn-primary" type="submit">{{ icon('filter') }}Применить</button>
+        {% if has_filters %}<a class="btn btn-ghost" href="/apps">Сбросить</a>{% endif %}
+      </div>
+    </div>
+  </form>
+
+  <section class="section" aria-label="Результаты">
+    {% if items %}
+      <div class="grid">
+        {% for item in items %}{{ ui.app_card(item, favorites, media_url) }}{% endfor %}
+      </div>
+      {{ ui.pagination(page, pages, page_link) }}
+    {% elif has_filters %}
+      {{ ui.empty_state('Ничего не найдено', 'По выбранным условиям нет приложений. Попробуйте изменить запрос или сбросить фильтры.', 'search') }}
+    {% else %}
+      {{ ui.empty_state('Каталог пока пуст', 'Администратор ещё не опубликовал ни одного приложения.', 'package') }}
+    {% endif %}
+  </section>
+{% endblock %}

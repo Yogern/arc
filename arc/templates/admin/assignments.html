@@ -1,0 +1,90 @@
+{% extends "admin/base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Назначения · Админ-панель ARC{% endblock %}
+{% block admin_content %}
+  <div class="page-header">
+    <div>
+      <h1>Назначения</h1>
+      <p class="muted">Назначение только показывает приложение в каталоге пользователя и отправляет уведомление. ARC не скачивает, не устанавливает и не запускает программы на устройствах.</p>
+    </div>
+  </div>
+
+  {% if auth.can_write %}
+    <section class="panel glass">
+      <h2>{{ icon('user-plus') }}Назначить приложение</h2>
+      <form class="form" method="post" action="/admin/assignments/new" data-once>
+        {{ csrf_input(auth) }}
+        <div class="form-row">
+          <div class="field">
+            <label for="app_id">Приложение</label>
+            <select id="app_id" name="app_id" required>
+              {% for app in apps %}<option value="{{ app.id }}">{{ app.name }} ({{ app.slug }})</option>{% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label for="version_id">Версия</label>
+            <select id="version_id" name="version_id">
+              <option value="">Последняя опубликованная</option>
+              {% for version in versions %}
+                <option value="{{ version.id }}">{{ app_by_id.get(version.app_id).name if app_by_id.get(version.app_id) else '?' }} — {{ version.version }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label for="target_type">Кому</label>
+            <select id="target_type" name="target_type">
+              <option value="user">Пользователю</option>
+              <option value="group">Группе</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="field">
+            <label for="user_id">Пользователь</label>
+            <select id="user_id" name="user_id">
+              {% for item in users %}<option value="{{ item.id }}">{{ item.email }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label for="group_id">Группа</label>
+            <select id="group_id" name="group_id">
+              <option value="">— выберите группу —</option>
+              {% for group in groups %}<option value="{{ group.id }}">{{ group.name }}</option>{% endfor %}
+            </select>
+          </div>
+        </div>
+        <div class="field"><label for="note">Комментарий для пользователя</label><input id="note" type="text" name="note" maxlength="300"></div>
+        <div class="row"><button class="btn btn-primary" type="submit">{{ icon('check') }}<span class="btn-label">Назначить</span></button></div>
+      </form>
+    </section>
+  {% endif %}
+
+  <section class="section">
+    {% if assignments %}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Приложение</th><th>Версия</th><th>Кому</th><th>Комментарий</th><th>Создано</th><th>Статус</th><th></th></tr></thead>
+          <tbody>
+            {% for assignment in assignments %}
+              <tr>
+                <td>{{ app_by_id.get(assignment.app_id).name if app_by_id.get(assignment.app_id) else '—' }}</td>
+                <td>{{ version_by_id.get(assignment.version_id).version if assignment.version_id and version_by_id.get(assignment.version_id) else 'последняя' }}</td>
+                <td>{{ target_label(assignment) }}</td>
+                <td>{{ assignment.note or '—' }}</td>
+                <td class="nowrap">{{ assignment.created_at | dt }}</td>
+                <td>{% if assignment.revoked_at %}{{ ui.badge('Отменено', 'neutral') }}{% else %}{{ ui.badge('Активно', 'ok') }}{% endif %}</td>
+                <td class="right">
+                  {% if auth.can_write and not assignment.revoked_at %}
+                    <form class="inline-form" method="post" action="/admin/assignments/{{ assignment.id }}/revoke">{{ csrf_input(auth) }}<button class="btn btn-sm btn-danger" type="submit">Отменить</button></form>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      {{ ui.empty_state('Назначений нет', 'Назначьте приложение пользователю или группе — оно появится у них в кабинете.', 'user-check') }}
+    {% endif %}
+  </section>
+{% endblock %}

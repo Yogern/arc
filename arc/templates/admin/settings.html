@@ -1,0 +1,38 @@
+{% extends "admin/base.html" %}
+{% import "partials/setting_field.html" as fields %}
+{% block title %}Настройки · Админ-панель ARC{% endblock %}
+{% block admin_content %}
+  <div class="page-header">
+    <div>
+      <h1>Настройки</h1>
+      <p class="muted">Безопасные основные параметры и расширенные настройки. Параметров, отключающих TLS, авторизацию, проверку прав или защиту загрузок, здесь нет.</p>
+    </div>
+  </div>
+
+  <form class="stack" method="post" action="/admin/settings" data-once>
+    {{ csrf_input(auth) }}
+    {% for group_name, items in groups.items() %}
+      {% set basic = items | selectattr('0.advanced', 'equalto', false) | list %}
+      {% set advanced = items | selectattr('0.advanced', 'equalto', true) | list %}
+      <section class="panel glass">
+        <h2>{{ group_name }}</h2>
+        {% for defn, value in basic %}
+          {{ fields.setting_field(defn, value) }}
+        {% endfor %}
+        {% if advanced %}
+          <details class="disclosure">
+            <summary>Расширенные параметры</summary>
+            <div class="body">
+              {% for defn, value in advanced %}
+                {{ fields.setting_field(defn, value) }}
+              {% endfor %}
+            </div>
+          </details>
+        {% endif %}
+      </section>
+    {% endfor %}
+    <div class="row">
+      <button class="btn btn-primary" type="submit">{{ icon('save') }}<span class="btn-label">Сохранить настройки</span></button>
+    </div>
+  </form>
+{% endblock %}

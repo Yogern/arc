@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block content %}
+  <div class="admin-layout">
+    <nav class="admin-nav glass" aria-label="Админ-панель">
+      <div class="group-title">Каталог</div>
+      <a href="/admin"{% if current_path == '/admin' %} aria-current="page"{% endif %}>{{ icon('gauge') }}Сводка</a>
+      <a href="/admin/apps"{% if current_path.startswith('/admin/apps') or current_path.startswith('/admin/versions') or current_path.startswith('/admin/artifacts') %} aria-current="page"{% endif %}>{{ icon('package') }}Приложения</a>
+      <a href="/admin/builds"{% if current_path.startswith('/admin/builds') %} aria-current="page"{% endif %}>{{ icon('hammer') }}Сборки</a>
+      <a href="/admin/assignments"{% if current_path.startswith('/admin/assignments') %} aria-current="page"{% endif %}>{{ icon('user-check') }}Назначения</a>
+      <div class="group-title">Люди</div>
+      <a href="/admin/users"{% if current_path.startswith('/admin/users') %} aria-current="page"{% endif %}>{{ icon('users') }}Пользователи</a>
+      <a href="/admin/groups"{% if current_path.startswith('/admin/groups') %} aria-current="page"{% endif %}>{{ icon('users-round') }}Группы</a>
+      <a href="/admin/devices"{% if current_path.startswith('/admin/devices') %} aria-current="page"{% endif %}>{{ icon('monitor') }}Устройства</a>
+      <a href="/admin/deletion-requests"{% if current_path.startswith('/admin/deletion-requests') %} aria-current="page"{% endif %}>{{ icon('trash-2') }}Запросы на удаление</a>
+      <div class="group-title">Система</div>
+      <a href="/admin/audit"{% if current_path.startswith('/admin/audit') %} aria-current="page"{% endif %}>{{ icon('history') }}Аудит</a>
+      <a href="/admin/backups"{% if current_path.startswith('/admin/backups') %} aria-current="page"{% endif %}>{{ icon('database-backup') }}Резервные копии</a>
+      <a href="/admin/jobs"{% if current_path.startswith('/admin/jobs') %} aria-current="page"{% endif %}>{{ icon('list-checks') }}Очередь задач</a>
+      <a href="/admin/integrations"{% if current_path.startswith('/admin/integrations') %} aria-current="page"{% endif %}>{{ icon('plug') }}Интеграции</a>
+      {% if auth.is_owner %}<a href="/admin/settings"{% if current_path.startswith('/admin/settings') %} aria-current="page"{% endif %}>{{ icon('settings') }}Настройки</a>{% endif %}
+    </nav>
+    <div class="admin-content">
+      {% block admin_content %}{% endblock %}
+    </div>
+  </div>
+{% endblock %}

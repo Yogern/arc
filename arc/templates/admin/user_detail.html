@@ -1,0 +1,91 @@
+{% extends "admin/base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}{{ target.email }} · Админ-панель ARC{% endblock %}
+{% block admin_content %}
+  <nav class="breadcrumbs" aria-label="Хлебные крошки"><a href="/admin/users">Пользователи</a>{{ icon('chevron-right') }}<span aria-current="page">{{ target.email }}</span></nav>
+  <div class="page-header">
+    <div>
+      <h1>{{ target.email }}</h1>
+      <p class="muted">{{ target.display_name or 'без имени' }} · создан {{ target.created_at | dt }} · последний вход {{ target.last_login_at | dt }}</p>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <section class="panel glass">
+      <h2>Учётная запись</h2>
+      <dl class="defs">
+        <dt>Роль</dt><dd>{{ ui.status_badge('role', target.role) }}</dd>
+        <dt>Статус</dt><dd>{% if target.is_active %}{{ ui.badge('Активен', 'ok') }}{% else %}{{ ui.badge('Отключён', 'danger') }}{% endif %}</dd>
+        <dt>MFA</dt><dd>{{ 'включена' if target.mfa_enabled else 'не настроена' }}</dd>
+        <dt>Неудачные входы</dt><dd>{{ target.failed_login_count }}</dd>
+        <dt>Блокировка до</dt><dd>{{ target.locked_until | dt }}</dd>
+      </dl>
+      {% if target.deletion_requested_at %}{{ ui.alert('Пользователь запросил удаление данных ' ~ (target.deletion_requested_at | dt), 'warn') }}{% endif %}
+    </section>
+
+    <section class="panel glass">
+      <h2>Управление</h2>
+      {% if not auth.is_owner %}
+        <p class="muted">Изменять роли, статус и удалять аккаунты может только владелец.</p>
+      {% elif target.id == user.id %}
+        <p class="muted">Это ваш собственный аккаунт.</p>
+      {% else %}
+        <form class="form" method="post" action="/admin/users/{{ target.id }}/role" data-once>
+          {{ csrf_input(auth) }}
+          <div class="field">
+            <label for="role">Роль</label>
+            <select id="role" name="role">{% for item in roles %}<option value="{{ item.value }}"{% if target.role == item.value %} selected{% endif %}>{{ label('role', item.value) }}</option>{% endfor %}</select>
+          </div>
+          <div class="row"><button class="btn" type="submit">{{ icon('save') }}<span class="btn-label">Изменить роль</span></button></div>
+        </form>
+        <hr class="hr">
+        <div class="row">
+          <form class="inline-form" method="post" action="/admin/users/{{ target.id }}/status">{{ csrf_input(auth) }}<input type="hidden" name="active" value="{{ '0' if target.is_active else '1' }}"><button class="btn" type="submit">{{ icon('ban') }}{{ 'Отключить аккаунт' if target.is_active else 'Активировать аккаунт' }}</button></form>
+          {% if target.mfa_enabled %}
+            <form class="inline-form" method="post" action="/admin/users/{{ target.id }}/mfa-reset">{{ csrf_input(auth) }}<button class="btn" type="submit">{{ icon('key-round') }}Сбросить MFA</button></form>
+          {% endif %}
+        </div>
+      {% endif %}
+      {% if is_last_owner %}{{ ui.alert('Это единственный активный владелец: нельзя снять права или отключить аккаунт.', 'warn') }}{% endif %}
+    </section>
+  </div>
+
+  <div class="grid-2 section">
+    <section class="panel glass">
+      <h2>Устройства</h2>
+      {% if devices %}
+        <ul class="list-reset">
+          {% for device in devices %}
+            <li class="row-between"><span>{{ device.name or 'Без имени' }} <span class="muted">{{ device.client_version }}</span></span>{% if device.revoked_at %}{{ ui.badge('Отозвано', 'danger') }}{% else %}{{ ui.badge('Активно', 'ok') }}{% endif %}</li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <p class="muted">Нет устройств.</p>
+      {% endif %}
+    </section>
+    <section class="panel glass">
+      <h2>Группы и назначения</h2>
+      {% if groups %}<p>Группы: {{ groups | map(attribute='name') | join(', ') }}</p>{% endif %}
+      {% if assignments %}
+        <ul class="list-reset">{% for assignment in assignments %}<li class="mono">{{ assignment.id | short_hash(10) }} · {{ assignment.created_at | date }}{% if assignment.revoked_at %} · отменено{% endif %}</li>{% endfor %}</ul>
+      {% else %}
+        <p class="muted">Назначений нет.</p>
+      {% endif %}
+    </section>
+  </div>
+
+  {% if auth.is_owner and target.id != user.id %}
+    <section class="section panel glass danger-zone">
+      <div class="panel-header"><h2>{{ icon('trash-2') }}Удаление аккаунта</h2></div>
+      <p>Будут удалены аккаунт, устройства, назначения, уведомления и сессии. Записи аудита сохранятся без email. Действие необратимо.</p>
+      <form class="form" method="post" action="/admin/users/{{ target.id }}/delete" data-once>
+        {{ csrf_input(auth) }}
+        <div class="form-row">
+          <div class="field"><label for="reason">Причина (для аудита)</label><input id="reason" type="text" name="reason" maxlength="200"></div>
+          <div class="field"><label for="confirm">Введите email пользователя</label><input id="confirm" type="text" name="confirm" required autocomplete="off"></div>
+        </div>
+        <div class="row"><button class="btn btn-danger" type="submit">{{ icon('trash-2') }}<span class="btn-label">Удалить аккаунт</span></button></div>
+      </form>
+    </section>
+  {% endif %}
+{% endblock %}

@@ -1,0 +1,29 @@
+{# Одно поле настройки. defn — SettingDef, value — текущее значение. #}
+{% macro setting_field(defn, value) %}
+  {% set field_id = 'setting-' ~ defn.key | replace('.', '-') %}
+  <div class="field setting-field">
+    {% if defn.kind == 'bool' %}
+      <div class="check">
+        <input type="checkbox" id="{{ field_id }}" name="{{ defn.key }}"{% if value %} checked{% endif %}>
+        <label for="{{ field_id }}">{{ defn.title }}</label>
+      </div>
+    {% elif defn.kind == 'int' %}
+      <label for="{{ field_id }}">{{ defn.title }}</label>
+      <input type="number" id="{{ field_id }}" name="{{ defn.key }}" value="{{ value }}"{% if defn.minimum is not none %} min="{{ defn.minimum }}"{% endif %}{% if defn.maximum is not none %} max="{{ defn.maximum }}"{% endif %} required>
+    {% elif defn.kind == 'choice' %}
+      <label for="{{ field_id }}">{{ defn.title }}</label>
+      <select id="{{ field_id }}" name="{{ defn.key }}">
+        {% for code, text in defn.choices %}<option value="{{ code }}"{% if value == code %} selected{% endif %}>{{ text }}</option>{% endfor %}
+      </select>
+    {% elif defn.kind == 'list' %}
+      <label for="{{ field_id }}">{{ defn.title }}</label>
+      <input type="text" id="{{ field_id }}" name="{{ defn.key }}" value="{{ value | join(', ') }}" required>
+      <span class="hint">Допустимые значения: {{ defn.choices | map(attribute='0') | join(', ') }}</span>
+    {% elif defn.kind == 'categories' %}
+      <label for="{{ field_id }}">{{ defn.title }}</label>
+      <textarea id="{{ field_id }}" name="{{ defn.key }}" required>{{ value | join('\n') }}</textarea>
+      <span class="hint">По одной категории на строку.</span>
+    {% endif %}
+    <span class="hint">{{ defn.description }}{% if defn.depends_on %} Требует переменную окружения <code>{{ defn.depends_on }}</code>.{% endif %}</span>
+  </div>
+{% endmacro %}

@@ -1,0 +1,62 @@
+{% extends "admin/base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Файл {{ artifact.filename }} · Админ-панель ARC{% endblock %}
+{% block admin_content %}
+  <div class="page-header">
+    <div>
+      <h1>Файл</h1>
+      <p class="muted">{{ artifact.filename }}</p>
+    </div>
+  </div>
+  <div class="grid-2">
+    <section class="panel glass">
+      <h2>Сведения</h2>
+      {{ ui.file_facts(artifact, 'artifact') }}
+      <dl class="defs">
+        <dt>Состояние</dt><dd>{{ ui.status_badge('artifact_state', artifact.state) }}</dd>
+        <dt>Тип</dt><dd>{{ artifact.kind }}</dd>
+        <dt>Антивирус</dt><dd>{{ ui.status_badge('av_status', artifact.av_status) }}{% if artifact.av_detail %} <span class="muted">{{ artifact.av_detail }}</span>{% endif %}</dd>
+        {% if artifact.av_scanner %}<dt>Сканер</dt><dd>{{ artifact.av_scanner }}</dd>{% endif %}
+        <dt>Загружен</dt><dd>{{ artifact.created_at | dt }}</dd>
+        {% if artifact.deleted_reason %}<dt>Причина удаления</dt><dd>{{ artifact.deleted_reason }}</dd>{% endif %}
+      </dl>
+      {% if not av_configured %}{{ ui.alert('Антивирусный сканер не настроен.', 'warn') }}{% endif %}
+    </section>
+    <section class="panel glass">
+      <h2>Подпись</h2>
+      {{ ui.signature_block(artifact) }}
+    </section>
+  </div>
+  {% set info = artifact.package_info or {} %}
+  <section class="section panel glass">
+    <h2>Метаданные пакета</h2>
+    {% if info.get('fields') %}
+      <dl class="defs">{% for key, value in info.get('fields').items() %}<dt>{{ key }}</dt><dd>{{ value }}</dd>{% endfor %}</dl>
+    {% else %}
+      <p class="muted">Метаданные не извлечены.</p>
+    {% endif %}
+    {% if info.get('zip') %}
+      <h3>Архив</h3>
+      <dl class="defs">
+        <dt>Файлов</dt><dd>{{ info.zip.entries }}</dd>
+        <dt>Размер после распаковки</dt><dd>{{ info.zip.total_uncompressed | filesize }}</dd>
+        <dt>Коэффициент сжатия</dt><dd>{{ info.zip.ratio }}</dd>
+      </dl>
+    {% endif %}
+    {% if info.get('warnings') %}
+      <ul class="muted">{% for warning in info.get('warnings') %}<li>{{ warning }}</li>{% endfor %}</ul>
+    {% endif %}
+  </section>
+  <section class="section panel glass">
+    <h2>Версии, использующие файл</h2>
+    {% if versions %}
+      <ul class="list-reset">
+        {% for version in versions %}
+          <li class="row-between"><span>{{ version.version }} {{ ui.status_badge('version_status', version.status) }}</span><a class="btn btn-sm" href="/admin/versions/{{ version.id }}">Открыть</a></li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="muted">Файл не привязан к версиям.</p>
+    {% endif %}
+  </section>
+{% endblock %}

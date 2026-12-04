@@ -1,0 +1,148 @@
+{% extends "admin/base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Новое приложение · Админ-панель ARC{% endblock %}
+{% block admin_content %}
+  <nav class="breadcrumbs" aria-label="Хлебные крошки"><a href="/admin/apps">Приложения</a>{{ icon('chevron-right') }}<span aria-current="page">Новое приложение</span></nav>
+  <div class="page-header">
+    <div>
+      <h1>Новое приложение</h1>
+      <p class="muted">Сначала создаётся черновик. Публикация выполняется отдельно — после проверки файла и прав.</p>
+    </div>
+  </div>
+
+  <section class="panel glass">
+    <h2>{{ icon('upload') }}Шаг 1. Пакет (необязательно)</h2>
+    <p class="muted">Загрузите готовый файл — он попадёт в карантин, будет проверен по содержимому, и его метаданные заполнят карточку. Файл не исполняется на сервере.</p>
+    <form class="form" method="post" action="/admin/apps/inspect" enctype="multipart/form-data" data-once>
+      {{ csrf_input(auth) }}
+      <div class="field">
+        <label for="file">Файл пакета</label>
+        <input id="file" type="file" name="file" accept=".msi,.msix,.msixbundle,.exe,.zip" required>
+        <span class="hint">Форматы: {{ allowed_extensions | join(', ') }}. Максимум {{ max_upload_mb }} МБ.</span>
+      </div>
+      <div class="row"><button class="btn" type="submit">{{ icon('scan') }}<span class="btn-label">Загрузить и прочитать метаданные</span></button></div>
+    </form>
+    {% if source_artifact %}
+      <hr class="hr">
+      <h3>Загруженный файл</h3>
+      {{ ui.file_facts(source_artifact, 'inspect') }}
+      {{ ui.signature_block(source_artifact) }}
+      {% set info = source_artifact.package_info or {} %}
+      {% if info.get('fields') %}
+        <h4>Метаданные пакета</h4>
+        <dl class="defs">
+          {% for key, value in info.get('fields').items() %}<dt>{{ key }}</dt><dd>{{ value }}</dd>{% endfor %}
+        </dl>
+      {% endif %}
+      {% if info.get('warnings') %}
+        <ul class="muted">{% for warning in info.get('warnings') %}<li>{{ warning }}</li>{% endfor %}</ul>
+      {% endif %}
+    {% endif %}
+  </section>
+
+  <section class="section panel glass">
+    <h2>{{ icon('file-text') }}Шаг 2. Карточка приложения</h2>
+    <form class="form" method="post" action="/admin/apps/new" data-once>
+      {{ csrf_input(auth) }}
+      {% if source_artifact %}<input type="hidden" name="artifact_id" value="{{ source_artifact.id }}">{% endif %}
+      <div class="form-row">
+        <div class="field">
+          <label for="name">Название</label>
+          <input id="name" type="text" name="name" value="{{ prefill.get('name', '') }}" required maxlength="120">
+        </div>
+        <div class="field">
+          <label for="slug">Slug (адрес страницы)</label>
+          <input id="slug" type="text" name="slug" value="" maxlength="64" pattern="[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?" placeholder="создастся из названия">
+          <span class="hint">Строчные латинские буквы, цифры и дефис. При смене slug старый адрес продолжит работать.</span>
+        </div>
+      </div>
+      <div class="field">
+        <label for="summary">Краткое описание</label>
+        <input id="summary" type="text" name="summary" value="{{ prefill.get('summary', '') }}" maxlength="300">
+      </div>
+      <div class="field">
+        <label for="description">Полное описание</label>
+        <textarea id="description" name="description" maxlength="20000"></textarea>
+      </div>
+      <div class="form-row">
+        <div class="field">
+          <label for="category">Категория</label>
+          <select id="category" name="category" required>
+            {% for item in categories %}
+              <option value="{{ item }}">{{ item }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label for="publisher">Издатель</label>
+          <input id="publisher" type="text" name="publisher" value="{{ prefill.get('publisher', '') }}" maxlength="160">
+        </div>
+        <div class="field">
+          <label for="license">Лицензия</label>
+          <input id="license" type="text" name="license" maxlength="200" placeholder="MIT, GPL, проприетарная…">
+        </div>
+      </div>
+      <div class="field">
+        <label for="website_url">Официальный сайт</label>
+        <input id="website_url" type="url" name="website_url" maxlength="500" placeholder="https://">
+      </div>
+      <fieldset>
+        <legend>Архитектура</legend>
+        <div class="checks">
+          {% for item in architectures %}
+            <div class="check"><input type="checkbox" id="arch-{{ item }}" name="architectures" value="{{ item }}"{% if item in prefill.get('architectures', []) %} checked{% endif %}><label for="arch-{{ item }}">{{ item }}</label></div>
+          {% endfor %}
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Поддерживаемые версии Windows</legend>
+        <div class="checks">
+          {% for item in windows_versions %}
+            <div class="check"><input type="checkbox" id="win-{{ item }}" name="supported_windows" value="{{ item }}"><label for="win-{{ item }}">{{ item }}</label></div>
+          {% endfor %}
+        </div>
+      </fieldset>
+      <div class="check">
+        <input id="publisher_verified" type="checkbox" name="publisher_verified">
+        <label for="publisher_verified">Издатель подтверждён (проверены документы или официальный источник)</label>
+      </div>
+
+      <fieldset>
+        <legend>Права распространения</legend>
+        <div class="field">
+          <label for="distribution_rights">Режим</label>
+          <select id="distribution_rights" name="distribution_rights">
+            <option value="own">Собственный или лицензированный файл — публикуется в каталоге</option>
+            <option value="official_only">Только официальный источник — файл не публикуется</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="rights_note">Основание (лицензия, договор, разрешение)</label>
+          <input id="rights_note" type="text" name="rights_note" maxlength="500">
+        </div>
+        <div class="check">
+          <input id="rights_confirm" type="checkbox" name="rights_confirm">
+          <label for="rights_confirm">Подтверждаю, что имею право распространять этот пакет через каталог</label>
+        </div>
+        <p class="muted small">Для приложений, которые нельзя распространять (например, Microsoft Word), выбирайте «только официальный источник» — каталог покажет ссылку на сайт издателя.</p>
+      </fieldset>
+
+      {% if source_artifact %}
+        <div class="form-row">
+          <div class="field">
+            <label for="version">Номер версии</label>
+            <input id="version" type="text" name="version" value="{{ prefill.get('version', '') }}" maxlength="60" required>
+          </div>
+          <div class="field">
+            <label for="changelog">Что нового</label>
+            <input id="changelog" type="text" name="changelog" maxlength="5000">
+          </div>
+        </div>
+      {% endif %}
+      <div class="row">
+        <button class="btn btn-primary" type="submit">{{ icon('save') }}<span class="btn-label">Создать карточку</span></button>
+        <a class="btn btn-ghost" href="/admin/apps">Отмена</a>
+      </div>
+    </form>
+  </section>
+{% endblock %}

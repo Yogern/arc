@@ -1,0 +1,17 @@
+{% extends "admin/base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Приглашение создано · Админ-панель ARC{% endblock %}
+{% block admin_content %}
+  <div class="panel glass">
+    <h1>{{ icon('mail') }}Приглашение создано</h1>
+    <p>Для <strong>{{ invite.email }}</strong> (роль: {{ label('role', invite.role) }}). Ссылка действует до {{ invite.expires_at | dt }}.</p>
+    {% if email_sent %}
+      {{ ui.alert('Письмо отправлено на ' ~ invite.email, 'success') }}
+    {% else %}
+      {{ ui.alert('SMTP не настроен или отправка отключена — передайте ссылку пользователю самостоятельно.', 'warn') }}
+    {% endif %}
+    {{ ui.copy_field('invite-link', link, 'Ссылка-приглашение') }}
+    <p class="muted small">Ссылка одноразовая. Не публикуйте её в открытых каналах.</p>
+    <a class="btn btn-primary" href="/admin/users">К списку пользователей</a>
+  </div>
+{% endblock %}

@@ -1,0 +1,37 @@
+{% extends "account/base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Безопасность · ARC{% endblock %}
+{% block heading %}Безопасность аккаунта{% endblock %}
+{% block account_content %}
+  {% if error %}{{ ui.alert(error, 'error') }}{% endif %}
+  <div class="grid-2">
+    <section class="panel glass">
+      <h2>{{ icon('key-round') }}Двухфакторная аутентификация</h2>
+      {% if user.mfa_enabled %}
+        {{ ui.alert('MFA включена. При входе запрашивается код из приложения-аутентификатора или резервный код.', 'success') }}
+        <form class="form" method="post" action="/account/mfa/disable" data-once>
+          {{ csrf_input(auth) }}
+          <div class="field">
+            <label for="password">Текущий пароль для подтверждения</label>
+            <input id="password" type="password" name="password" autocomplete="current-password" required maxlength="256">
+          </div>
+          <div class="row"><button class="btn btn-danger" type="submit">{{ icon('shield-off') }}<span class="btn-label">Отключить MFA</span></button></div>
+        </form>
+        <p class="muted small">Если администраторам требуется MFA, отключить её может только владелец каталога.</p>
+      {% else %}
+        {{ ui.alert('MFA не настроена.', 'warn') }}
+        <a class="btn btn-primary" href="/account/mfa/setup">{{ icon('shield-check') }}Настроить</a>
+      {% endif %}
+    </section>
+    <section class="panel glass">
+      <h2>{{ icon('lock') }}Пароль</h2>
+      <p class="muted">После смены пароля остальные сессии завершаются.</p>
+      <a class="btn" href="/account/password">{{ icon('pencil') }}Изменить пароль</a>
+      <hr class="hr">
+      <dl class="defs">
+        <dt>Последний вход</dt><dd>{{ user.last_login_at | dt }}</dd>
+        <dt>Аккаунт создан</dt><dd>{{ user.created_at | dt }}</dd>
+      </dl>
+    </section>
+  </div>
+{% endblock %}

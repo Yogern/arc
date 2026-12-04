@@ -1,0 +1,56 @@
+{% extends "admin/base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Аудит · Админ-панель ARC{% endblock %}
+{% block admin_content %}
+  <div class="page-header">
+    <div>
+      <h1>Журнал аудита</h1>
+      <p class="muted">Записи только добавляются и связаны цепочкой хешей: изменение или удаление записей обнаруживается проверкой.</p>
+    </div>
+    <div class="actions">
+      <form method="post" action="/admin/audit/verify">{{ csrf_input(auth) }}<button class="btn" type="submit">{{ icon('shield-check') }}Проверить цепочку</button></form>
+      {% if auth.is_owner %}<a class="btn" href="/admin/audit/export?action={{ filters.action | urlencode }}&actor={{ filters.actor | urlencode }}&entity_type={{ filters.entity_type | urlencode }}&date_from={{ filters.date_from }}&date_to={{ filters.date_to }}">{{ icon('download') }}Экспорт CSV</a>{% endif %}
+    </div>
+  </div>
+
+  <form class="panel glass form" method="get" action="/admin/audit">
+    <div class="filter-bar">
+      <div class="field"><label for="action">Действие</label><input id="action" type="text" name="action" value="{{ filters.action }}" maxlength="80" placeholder="app., auth., backup."></div>
+      <div class="field"><label for="actor">Кто</label><input id="actor" type="text" name="actor" value="{{ filters.actor }}" maxlength="254" placeholder="email"></div>
+      <div class="field"><label for="entity_type">Тип объекта</label><input id="entity_type" type="text" name="entity_type" value="{{ filters.entity_type }}" maxlength="50" placeholder="app, version, user…"></div>
+      <div class="field"><label for="date_from">С даты</label><input id="date_from" type="date" name="date_from" value="{{ filters.date_from }}"></div>
+      <div class="field"><label for="date_to">По дату</label><input id="date_to" type="date" name="date_to" value="{{ filters.date_to }}"></div>
+      <div class="row">
+        <button class="btn" type="submit">{{ icon('filter') }}Применить</button>
+        <a class="btn btn-ghost" href="/admin/audit">Сбросить</a>
+      </div>
+    </div>
+  </form>
+
+  <section class="section">
+    <p class="muted">Найдено записей: {{ total }}</p>
+    {% if entries %}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th class="num">№</th><th>Время</th><th>Действие</th><th>Кто</th><th>Объект</th><th>IP</th><th>Детали</th></tr></thead>
+          <tbody>
+            {% for entry in entries %}
+              <tr>
+                <td class="num">{{ entry.seq }}</td>
+                <td class="nowrap">{{ entry.created_at | dt(true) }}</td>
+                <td class="mono">{{ entry.action }}</td>
+                <td>{{ entry.actor_email or '—' }}</td>
+                <td class="muted">{{ entry.entity_type }} {{ entry.entity_id | short_hash(10) }}</td>
+                <td class="mono">{{ entry.ip or '—' }}</td>
+                <td class="audit-details">{{ entry.details | tojson }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {{ ui.pagination(page, pages, page_link) }}
+    {% else %}
+      {{ ui.empty_state('Записей нет', 'По выбранным условиям записей не найдено.', 'history') }}
+    {% endif %}
+  </section>
+{% endblock %}

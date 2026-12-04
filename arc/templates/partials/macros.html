@@ -1,0 +1,123 @@
+{# Общие элементы интерфейса ARC. #}
+
+{% macro badge(text, kind='neutral', icon_name='') %}
+  <span class="badge badge-{{ kind }}">{% if icon_name %}{{ icon(icon_name) }}{% endif %}{{ text }}</span>
+{% endmacro %}
+
+{% macro status_badge(group, value) %}
+  <span class="badge badge-{{ status_kind(value) }}">{{ label(group, value) }}</span>
+{% endmacro %}
+
+{% macro alert(message, kind='info', title='') %}
+  <div class="alert alert-{{ kind }}" role="{{ 'alert' if kind == 'error' else 'status' }}">
+    {{ icon('circle-alert' if kind == 'error' else ('triangle-alert' if kind == 'warn' else ('circle-check' if kind == 'success' else 'info'))) }}
+    <div>
+      {% if title %}<strong>{{ title }}</strong><br>{% endif %}
+      {{ message }}
+    </div>
+  </div>
+{% endmacro %}
+
+{% macro empty_state(title, text, icon_name='package') %}
+  <div class="empty">
+    {{ icon(icon_name, 'icon-lg') }}
+    <h2>{{ title }}</h2>
+    <p>{{ text }}</p>
+    {{ caller() if caller is defined }}
+  </div>
+{% endmacro %}
+
+{% macro pagination(page, pages, page_link) %}
+  {% if pages > 1 %}
+    <nav class="pagination" aria-label="Страницы">
+      {% if page > 1 %}<a class="btn btn-sm" href="{{ page_link(page - 1) }}" rel="prev">{{ icon('chevron-left') }}Назад</a>{% endif %}
+      <span class="current" aria-current="page">Страница {{ page }} из {{ pages }}</span>
+      {% if page < pages %}<a class="btn btn-sm" href="{{ page_link(page + 1) }}" rel="next">Вперёд{{ icon('chevron-right') }}</a>{% endif %}
+    </nav>
+  {% endif %}
+{% endmacro %}
+
+{% macro copy_field(field_id, value, label_text) %}
+  <div class="copy-row">
+    <input type="text" id="{{ field_id }}" value="{{ value }}" readonly aria-label="{{ label_text }}">
+    <button class="btn btn-sm btn-icon" type="button" data-copy="{{ field_id }}" aria-label="Скопировать: {{ label_text }}" title="Скопировать">{{ icon('copy') }}</button>
+  </div>
+{% endmacro %}
+
+{% macro signature_block(artifact) %}
+  {% set sig = artifact.signature or {} %}
+  {% if sig.get('present') and sig.get('verified') is sameas true %}
+    {{ badge('Подпись проверена', 'ok', 'shield-check') }}
+  {% elif sig.get('present') and sig.get('verified') is sameas false %}
+    {{ badge('Подпись не прошла проверку', 'danger', 'shield-alert') }}
+  {% elif sig.get('present') %}
+    {{ badge('Подпись есть, но не проверена', 'warn', 'shield-question') }}
+  {% else %}
+    {{ badge('Цифровая подпись отсутствует', 'warn', 'shield-off') }}
+  {% endif %}
+  <dl class="defs">
+    {% if sig.get('signer') %}<dt>Подписант</dt><dd>{{ sig.get('signer') }}</dd>{% endif %}
+    {% if sig.get('issuer') %}<dt>Издатель сертификата</dt><dd>{{ sig.get('issuer') }}</dd>{% endif %}
+    {% if sig.get('digest_algorithm') %}<dt>Алгоритм хеша</dt><dd class="mono">{{ sig.get('digest_algorithm') }}</dd>{% endif %}
+    {% if sig.get('thumbprint') %}<dt>Отпечаток сертификата</dt><dd class="hash">{{ sig.get('thumbprint') }}</dd>{% endif %}
+    {% if sig.get('signed_at') %}<dt>Время подписи</dt><dd>{{ sig.get('signed_at') }}</dd>{% endif %}
+    {% if sig.get('format') %}<dt>Формат</dt><dd class="mono">{{ sig.get('format') }}</dd>{% endif %}
+  </dl>
+  {% if sig.get('notes') %}
+    <ul class="muted">
+      {% for note in sig.get('notes') %}<li>{{ note }}</li>{% endfor %}
+    </ul>
+  {% endif %}
+{% endmacro %}
+
+{% macro file_facts(artifact, field_prefix='artifact') %}
+  <dl class="defs">
+    <dt>Файл</dt><dd class="truncate" title="{{ artifact.filename }}">{{ artifact.filename }}</dd>
+    <dt>Размер</dt><dd>{{ artifact.size | filesize }}</dd>
+    <dt>Sодержимое</dt><dd class="mono">{{ artifact.detected_type or '—' }}</dd>
+    <dt>SHA-256</dt><dd>{{ copy_field(field_prefix ~ '-sha', artifact.sha256, 'Контрольная сумма SHA-256') }}</dd>
+  </dl>
+{% endmacro %}
+
+{% macro integrity_note() %}
+  <p class="muted small">
+    {{ icon('info') }} Контрольная сумма и подпись подтверждают, что файл не изменён после публикации.
+    Они не доказывают, что программа безопасна: проверяйте издателя и источник.
+  </p>
+{% endmacro %}
+
+{% macro app_card(item, favorites, media_url) %}
+  {% set app = item.app %}
+  {% set version = item.version %}
+  <a class="card glass" href="/apps/{{ app.slug }}">
+    <div class="card-top">
+      {% if app.icon_asset %}
+        <img class="app-icon" src="{{ media_url(app.icon_asset) }}" alt="" width="48" height="48" loading="lazy">
+      {% else %}
+        <span class="app-icon app-icon-fallback" aria-hidden="true">{{ icon('package', 'icon-lg') }}</span>
+      {% endif %}
+      <div>
+        <div class="card-title">{{ app.name }}</div>
+        <div class="card-meta">
+          {% if version %}<span>{{ version.version }}</span>{% else %}<span>Нет опубликованной версии</span>{% endif %}
+          {% if app.publisher %}<span>· {{ app.publisher }}</span>{% endif %}
+        </div>
+      </div>
+    </div>
+    {% if app.summary %}<p class="card-summary">{{ app.summary }}</p>{% endif %}
+    <div class="card-meta">
+      {{ badge(app.category, 'neutral') }}
+      {% if version and version.artifact %}
+        {% set sig = version.artifact.signature or {} %}
+        {% if sig.get('present') and sig.get('verified') is sameas true %}
+          {{ badge('Подпись проверена', 'ok', 'shield-check') }}
+        {% elif sig.get('present') %}
+          {{ badge('Подпись не подтверждена', 'warn', 'shield-question') }}
+        {% else %}
+          {{ badge('Без подписи', 'warn', 'shield-off') }}
+        {% endif %}
+      {% endif %}
+      {% if app.id in favorites %}{{ badge('В избранном', 'accent', 'star') }}{% endif %}
+    </div>
+  </a>
+{% endmacro %}

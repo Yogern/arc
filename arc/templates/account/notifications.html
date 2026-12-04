@@ -1,0 +1,35 @@
+{% extends "account/base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Уведомления · ARC{% endblock %}
+{% block heading %}Уведомления{% endblock %}
+{% block account_content %}
+  {% if notifications %}
+    <div class="panel glass">
+      <div class="panel-header">
+        <h2>Все уведомления</h2>
+        <form method="post" action="/account/notifications/read">{{ csrf_input(auth) }}<button class="btn btn-sm" type="submit">{{ icon('check-check') }}Отметить все прочитанными</button></form>
+      </div>
+      <ul class="list-reset">
+        {% for note in notifications %}
+          <li class="notification{% if not note.read_at %} unread{% endif %}">
+            <div class="row-between">
+              <strong>{{ note.title }}</strong>
+              <span class="muted small">{{ note.created_at | dt }}</span>
+            </div>
+            {% if note.body %}<p class="muted">{{ note.body }}</p>{% endif %}
+            <div class="row">
+              {% if note.link %}<a class="btn btn-sm" href="{{ note.link }}">Открыть</a>{% endif %}
+              {% if not note.read_at %}
+                <form method="post" action="/account/notifications/read">{{ csrf_input(auth) }}<input type="hidden" name="id" value="{{ note.id }}"><button class="btn btn-sm btn-ghost" type="submit">Прочитано</button></form>
+              {% else %}
+                <span class="muted small">Прочитано {{ note.read_at | ago }}</span>
+              {% endif %}
+            </div>
+          </li>
+        {% endfor %}
+      </ul>
+    </div>
+  {% else %}
+    {{ ui.empty_state('Уведомлений нет', 'Здесь появятся сообщения о назначенных приложениях и изменениях вашего аккаунта.', 'bell') }}
+  {% endif %}
+{% endblock %}

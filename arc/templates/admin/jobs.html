@@ -1,0 +1,42 @@
+{% extends "admin/base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Очередь задач · Админ-панель ARC{% endblock %}
+{% block admin_content %}
+  <div class="page-header">
+    <div>
+      <h1>Очередь задач</h1>
+      <p class="muted">Долгие операции выполняет отдельный процесс — не HTTP-обработчики.</p>
+    </div>
+  </div>
+  {% if not worker_alive %}
+    {{ ui.alert('Фоновый обработчик не запущен. Задачи ждут в очереди. Запустите: python -m arc.worker', 'warn') }}
+  {% endif %}
+  <div class="grid-3">
+    <div class="kv"><span class="kv-label">В очереди</span><span class="kv-value">{{ queue.get('queued', 0) }}</span></div>
+    <div class="kv"><span class="kv-label">Выполняется</span><span class="kv-value">{{ queue.get('running', 0) }}</span></div>
+    <div class="kv"><span class="kv-label">С ошибкой</span><span class="kv-value">{{ queue.get('failed', 0) }}</span></div>
+  </div>
+  <section class="section">
+    {% if jobs %}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Задача</th><th>Статус</th><th class="num">Попытки</th><th>Создана</th><th>Завершена</th><th>Ошибка</th></tr></thead>
+          <tbody>
+            {% for job in jobs %}
+              <tr>
+                <td>{{ label('job_kind', job.kind) }}</td>
+                <td>{{ ui.badge(job.status, status_kind(job.status)) }}</td>
+                <td class="num">{{ job.attempts }}/{{ job.max_attempts }}</td>
+                <td class="nowrap">{{ job.created_at | dt }}</td>
+                <td class="nowrap">{{ job.finished_at | dt }}</td>
+                <td class="muted">{{ job.last_error or '—' }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      {{ ui.empty_state('Задач нет', 'Очередь пуста.', 'list-checks') }}
+    {% endif %}
+  </section>
+{% endblock %}

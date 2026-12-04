@@ -1,0 +1,14 @@
+{% extends "account/base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Резервные коды · ARC{% endblock %}
+{% block heading %}MFA включена{% endblock %}
+{% block account_content %}
+  <div class="panel glass">
+    {{ ui.alert('Сохраните резервные коды сейчас — они показываются один раз. Каждый код можно использовать вместо кода из приложения только один раз.', 'warn', 'Резервные коды') }}
+    <div class="codes">
+      {% for code in codes %}<span class="code-tile">{{ code }}</span>{% endfor %}
+    </div>
+    <p class="muted">Храните коды в надёжном месте отдельно от пароля.</p>
+    <a class="btn btn-primary" href="/account">Готово</a>
+  </div>
+{% endblock %}

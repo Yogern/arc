@@ -1,0 +1,38 @@
+# Окружение и секреты
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+dev-secrets.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Данные приложения (БД, хранилище, карантин, резервные копии)
+data/
+storage/
+*.db
+*.db-wal
+*.db-shm
+
+# Сборки Windows-клиента
+client/build/
+client/dist/
+client/*.spec
+*.exe
+*.msi
+*.msix
+*.msixbundle
+
+# Прочее
+node_modules/
+.DS_Store
+*.log

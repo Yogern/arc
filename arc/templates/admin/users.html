@@ -1,0 +1,74 @@
+{% extends "admin/base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Пользователи · Админ-панель ARC{% endblock %}
+{% block admin_content %}
+  <div class="page-header">
+    <div>
+      <h1>Пользователи</h1>
+      <p class="muted">Аккаунты создаются по приглашению. Открытая регистрация: {{ 'включена' if registration_mode == 'open' else ('по приглашениям' if registration_mode == 'invite' else 'закрыта') }}.</p>
+    </div>
+  </div>
+
+  {% if auth.can_write %}
+    <section class="panel glass">
+      <h2>{{ icon('mail') }}Пригласить пользователя</h2>
+      <form class="form" method="post" action="/admin/users/invite" data-once>
+        {{ csrf_input(auth) }}
+        <div class="form-row">
+          <div class="field"><label for="email">Электронная почта</label><input id="email" type="email" name="email" required maxlength="254"></div>
+          <div class="field">
+            <label for="role">Роль</label>
+            <select id="role" name="role">
+              {% for role in invite_roles %}<option value="{{ role }}">{{ label('role', role) }}</option>{% endfor %}
+            </select>
+          </div>
+        </div>
+        <div class="row"><button class="btn btn-primary" type="submit">{{ icon('send') }}<span class="btn-label">Создать приглашение</span></button></div>
+      </form>
+    </section>
+  {% endif %}
+
+  <section class="section panel glass">
+    <form class="search" method="get" action="/admin/users" role="search">
+      <label class="sr-only" for="q">Поиск по email</label>
+      <input id="q" type="search" name="q" value="{{ q }}" maxlength="120" placeholder="Email">
+      <button class="btn" type="submit">{{ icon('search') }}Найти</button>
+    </form>
+    <div class="table-wrap section">
+      <table>
+        <thead><tr><th>Email</th><th>Имя</th><th>Роль</th><th>Статус</th><th>MFA</th><th>Создан</th><th></th></tr></thead>
+        <tbody>
+          {% for item in users %}
+            <tr>
+              <td>{{ item.email }}</td>
+              <td>{{ item.display_name or '—' }}</td>
+              <td>{{ ui.status_badge('role', item.role) }}</td>
+              <td>{% if item.is_active %}{{ ui.badge('Активен', 'ok') }}{% else %}{{ ui.badge('Отключён', 'danger') }}{% endif %}</td>
+              <td>{{ 'да' if item.mfa_enabled else 'нет' }}</td>
+              <td class="nowrap">{{ item.created_at | date }}</td>
+              <td class="right"><a class="btn btn-sm" href="/admin/users/{{ item.id }}">Открыть</a></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="section panel glass">
+    <h2>Открытые приглашения</h2>
+    {% if invites %}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Email</th><th>Роль</th><th>Истекает</th><th>Создано</th></tr></thead>
+          <tbody>
+            {% for invite in invites %}
+              <tr><td>{{ invite.email }}</td><td>{{ label('role', invite.role) }}</td><td class="nowrap">{{ invite.expires_at | dt }}</td><td class="nowrap">{{ invite.created_at | dt }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="muted">Открытых приглашений нет.</p>
+    {% endif %}
+  </section>
+{% endblock %}

@@ -1,0 +1,70 @@
+{% extends "admin/base.html" %}
+{% import "partials/macros.html" as ui %}
+{% block title %}Сборки · Админ-панель ARC{% endblock %}
+{% block admin_content %}
+  <div class="page-header">
+    <div>
+      <h1>Сборки</h1>
+      <p class="muted">Исходный код собирается только во внешнем изолированном CI. На веб-сервере ARC код не выполняется.</p>
+    </div>
+  </div>
+
+  {% if not ci_configured %}
+    {{ ui.alert('Внешняя сборка не подключена: не заданы CI_WEBHOOK_URL, CI_WEBHOOK_SECRET и CI_CALLBACK_SECRET. Сборка на сервере отключена — загружайте готовые подписанные пакеты в разделе «Приложения».', 'warn', 'CI не подключён') }}
+  {% elif not worker_alive %}
+    {{ ui.alert('Фоновый обработчик не запущен: задания на сборку останутся в очереди. Запустите python -m arc.worker.', 'warn') }}
+  {% endif %}
+
+  {% if auth.can_write and ci_configured %}
+    <section class="panel glass">
+      <h2>{{ icon('hammer') }}Новая сборка</h2>
+      <form class="form" method="post" action="/admin/builds/new" enctype="multipart/form-data" data-once>
+        {{ csrf_input(auth) }}
+        <div class="form-row">
+          <div class="field">
+            <label for="app_id">Приложение</label>
+            <select id="app_id" name="app_id" required>
+              {% for app in apps %}<option value="{{ app.id }}">{{ app.name }} ({{ app.slug }})</option>{% endfor %}
+            </select>
+          </div>
+          <div class="field"><label for="version">Версия</label><input id="version" type="text" name="version" required maxlength="60" placeholder="1.2.0"></div>
+          <div class="field"><label for="result_filename">Имя итогового файла</label><input id="result_filename" type="text" name="result_filename" required maxlength="160" placeholder="app-setup-x64.exe"></div>
+        </div>
+        <div class="field">
+          <label for="source">Архив исходников (ZIP)</label>
+          <input id="source" type="file" name="source" accept=".zip" required>
+          <span class="hint">Архив проверяется на безопасность и хранится приватно. CI скачивает его по одноразовому токену.</span>
+        </div>
+        {% if auth.is_owner %}
+          <div class="check"><input id="auto_publish" type="checkbox" name="auto_publish"><label for="auto_publish">Автоматически опубликовать результат, если подпись и антивирус в порядке</label></div>
+        {% endif %}
+        <div class="row"><button class="btn btn-primary" type="submit">{{ icon('send') }}<span class="btn-label">Отправить в очередь</span></button></div>
+      </form>
+    </section>
+  {% endif %}
+
+  <section class="section">
+    {% if builds %}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Приложение</th><th>Версия</th><th>Статус</th><th>CI</th><th>Создана</th><th>Завершена</th><th></th></tr></thead>
+          <tbody>
+            {% for build in builds %}
+              <tr>
+                <td>{{ app_by_id.get(build.app_id).name if app_by_id.get(build.app_id) else '—' }}</td>
+                <td>{{ build.version }}</td>
+                <td>{{ ui.status_badge('build_status', build.status) }}</td>
+                <td class="truncate">{{ build.ci_message or '—' }}</td>
+                <td class="nowrap">{{ build.created_at | dt }}</td>
+                <td class="nowrap">{{ build.finished_at | dt }}</td>
+                <td class="right"><a class="btn btn-sm" href="/admin/builds/{{ build.id }}">Открыть</a></td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      {{ ui.empty_state('Сборок нет', 'Сборки появляются, когда администратор отправляет архив исходников во внешний CI.', 'hammer') }}
+    {% endif %}
+  </section>
+{% endblock %}
