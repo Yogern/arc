@@ -53,7 +53,7 @@
         {{ ui.alert('Подключено: ' ~ ci.provider, 'success') }}
         <p class="muted">Webhook: <code>{{ ci.webhook_url }}</code></p>
       {% else %}
-        {{ ui.alert('Не подключено: не заданы CI_WEBHOOK_URL, CI_WEBHOOK_SECRET, CI_CALLBACK_SECRET. Сборка на сервере отключена; загружайте готовые пакеты.', 'warn') }}
+        {{ ui.alert('Не подключено: не заданы CI_WEBHOOK_URL и CI_WEBHOOK_SECRET. Сборка на сервере отключена; загружайте готовые пакеты.', 'warn') }}
       {% endif %}
       <p class="muted small">Сборка выполняется во внешнем изолированном окружении без производственных секретов. Веб-сервер только принимает готовый пакет в карантин.</p>
     </section>

@@ -91,8 +91,8 @@ class Settings(BaseSettings):
     # --- CI ---
     ci_webhook_url: str = ""
     ci_webhook_secret: str = ""
-    ci_callback_secret: str = ""
-    ci_provider_name: str = "GitHub Actions"
+    ci_provider_name: str = "ARC Builder"
+    ci_build_timeout_hours: int = 6
 
     # --- Почта ---
     smtp_host: str = ""
@@ -141,6 +141,13 @@ class Settings(BaseSettings):
             raise ValueError("SESSION_TTL_HOURS должен быть в диапазоне 1..720")
         return value
 
+    @field_validator("ci_build_timeout_hours")
+    @classmethod
+    def _check_build_timeout(cls, value: int) -> int:
+        if not 1 <= value <= 168:
+            raise ValueError("CI_BUILD_TIMEOUT_HOURS должен быть в диапазоне 1..168")
+        return value
+
     @field_validator("download_cache_seconds")
     @classmethod
     def _check_cache(cls, value: int) -> int:
@@ -182,7 +189,7 @@ class Settings(BaseSettings):
 
     @property
     def ci_configured(self) -> bool:
-        return bool(self.ci_webhook_url and self.ci_webhook_secret and self.ci_callback_secret)
+        return bool(self.ci_webhook_url and self.ci_webhook_secret)
 
     @property
     def av_configured(self) -> bool:
@@ -244,8 +251,8 @@ class Settings(BaseSettings):
         if self.backup_encryption_key and self.backup_key_bytes is None:
             raise SettingsError("BACKUP_ENCRYPTION_KEY задан, но не декодируется в 32 байта")
 
-        if self.ci_webhook_url and not (self.ci_webhook_secret and self.ci_callback_secret):
-            raise SettingsError("При заданном CI_WEBHOOK_URL нужны CI_WEBHOOK_SECRET и CI_CALLBACK_SECRET")
+        if self.ci_webhook_url and not self.ci_webhook_secret:
+            raise SettingsError("При заданном CI_WEBHOOK_URL нужен CI_WEBHOOK_SECRET")
 
         self.trusted_proxy_networks = _parse_networks(self.trusted_proxies, "TRUSTED_PROXIES")
         self.cors_origins = tuple(

@@ -9,7 +9,7 @@ use std::time::Duration;
 use eframe::egui;
 
 use crate::api::{DownloadError, DownloadOutcome, CLIENT_VERSION};
-use crate::config::{self, ClientConfig, ThemeChoice};
+use crate::config::{self, ClientConfig, ServerSource, ThemeChoice};
 use crate::installer::InstallOutcome;
 use crate::model::{CatalogItem, FileInfo, InstallStatus, PrivacyInfo, RegisterRequest};
 use crate::secret;
@@ -119,6 +119,10 @@ pub struct ArcApp {
     pub toasts: Vec<Toast>,
     pub toast_seq: u64,
     pub server_input: String,
+    /// Откуда взят адрес сервера: параметр, файл рядом с программой, настройки или умолчание.
+    pub server_source: ServerSource,
+    /// Предупреждение о файле `arc-client.json` (не прочитан или не разобран).
+    pub portable_warning: Option<String>,
     pub query: String,
     pub code_input: String,
     pub name_input: String,
@@ -173,9 +177,13 @@ impl ArcApp {
     pub fn with_context(ctx: egui::Context, server_override: Option<String>) -> Self {
         let config_dir = config::config_dir();
         let mut config = ClientConfig::load(&config_dir);
-        if let Some(server) = server_override {
-            config.server_url = server;
-        }
+        let portable = config::Portable::detect();
+        let (server_url, server_source) = config::resolve_server_url(
+            server_override.as_deref(),
+            &portable.config.server_url,
+            &config.server_url,
+        );
+        config.server_url = server_url;
         let token = secret::load_token(&config_dir).ok().flatten();
         let server_input = config.server_url.clone();
         let name_input = config.device_name.clone();
@@ -210,6 +218,8 @@ impl ArcApp {
             toasts: Vec::new(),
             toast_seq: 0,
             server_input,
+            server_source,
+            portable_warning: portable.warning,
             query: String::new(),
             code_input: String::new(),
             name_input,

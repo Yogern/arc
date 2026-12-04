@@ -10,10 +10,12 @@
 
 Примеры:
 
-    python scripts/package_release.py                  # full + server (+ client, если он есть)
+    python scripts/package_release.py                  # full + server + client + builder
     python scripts/package_release.py --parts full     # только полный архив
+    python scripts/package_release.py --parts builder  # только сборщик и ZIP для панели
     python scripts/package_release.py --out /tmp/out   # другая папка для сборки
     python scripts/package_release.py --exe /path/arc-client.exe  # добавить сборку Windows-клиента
+    # вместе с --exe рядом кладутся arc-client.json и arc-client-README.txt
 """
 
 from __future__ import annotations
@@ -34,21 +36,33 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-PARTS = ("full", "server", "client")
+PARTS = ("full", "server", "client", "builder")
 PART_TITLES = {
     "full": "весь проект: сервер, документация, тесты, миграции",
-    "server": "серверная часть: всё для запуска, без tests/",
+    "server": "серверная часть: всё для запуска, без tests/, client/ и builder/",
     "client": "клиентская часть: Windows-клиент (client/)",
+    "builder": "сборщик: отдельный сервер сборки без зависимостей (builder/)",
     "wispbyte": "серверная часть в ZIP для файлового менеджера панели: файлы в корне архива",
+    "builder-wispbyte": "сборщик в ZIP для файлового менеджера панели: файлы в корне архива",
     "exe": "собранный клиент для Windows (x86_64, без цифровой подписи)",
+    "exe-config": "файл настроек клиента: адрес сервера ARC",
+    "exe-readme": "краткая инструкция пользователя клиента",
 }
 PART_SHORT = {
     "full": "весь проект",
     "server": "серверная часть",
     "client": "клиентская часть (Windows-клиент)",
+    "builder": "сборщик (builder/)",
 }
 CLIENT_DIR = "client/"
+# Файлы, которые кладутся рядом с arc-client.exe: настройки и инструкция.
+CLIENT_EXTRAS = (
+    ("client/arc-client.json", "exe-config"),
+    ("client/arc-client-README.txt", "exe-readme"),
+)
 TESTS_DIR = "tests/"
+BUILDER_DIR = "builder/"
+BUILDER_TESTS_DIR = "builder/tests/"
 
 # xz: пресет 9 (словарь 64 МиБ) + EXTREME (максимальный поиск совпадений).
 # lc=4 и pb=0 подобраны замером на исходном коде ARC: для текста это на ~0,3 % меньше,
@@ -126,9 +140,11 @@ def select_files(paths: list[str], part: str) -> list[str]:
     if part == "full":
         return list(paths)
     if part == "server":
-        return [p for p in paths if not p.startswith((TESTS_DIR, CLIENT_DIR))]
+        return [p for p in paths if not p.startswith((TESTS_DIR, CLIENT_DIR, BUILDER_DIR))]
     if part == "client":
         return [p for p in paths if p.startswith(CLIENT_DIR)]
+    if part == "builder":
+        return [p for p in paths if p.startswith(BUILDER_DIR) and not p.startswith(BUILDER_TESTS_DIR)]
     raise ValueError(f"неизвестная часть: {part}")
 
 
@@ -232,18 +248,19 @@ def write_archive(root: Path, out_path: Path, rel_paths: list[str], prefix: str,
             tar.addfile(info, io.BytesIO(data))
 
 
-def write_zip(root: Path, out_path: Path, rel_paths: list[str], mtime: int) -> None:
+def write_zip(root: Path, out_path: Path, rel_paths: list[str], mtime: int, strip: str = "") -> None:
     """ZIP без общей папки: файлы лежат в корне архива.
 
     Файловые менеджеры хостингов (Pterodactyl и подобные) распаковывают ZIP
-    в текущий каталог сервера и не работают с tar.xz.
+    в текущий каталог сервера и не работают с tar.xz. Параметр ``strip``
+    убирает префикс пути: так ``builder/start.py`` становится ``start.py``.
     """
     out_path.parent.mkdir(parents=True, exist_ok=True)
     stamp = time.gmtime(mtime)[:6]
     with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         for rel in sorted(rel_paths):
             source = root / rel
-            info = zipfile.ZipInfo(rel, date_time=stamp)
+            info = zipfile.ZipInfo(rel.removeprefix(strip), date_time=stamp)
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = (0o755 if os.access(source, os.X_OK) else 0o644) << 16
             archive.writestr(info, source.read_bytes())
@@ -255,6 +272,21 @@ def build_wispbyte_zip(root: Path, out_dir: Path, version: str, rel_paths: list[
     write_zip(root, path, rel_paths, mtime)
     return Archive(
         part="wispbyte",
+        name=name,
+        path=path,
+        files=len(rel_paths),
+        size=path.stat().st_size,
+        sha256=sha256_file(path),
+    )
+
+
+def build_builder_zip(root: Path, out_dir: Path, version: str, rel_paths: list[str], mtime: int) -> Archive:
+    """ZIP сборщика для панели: ``start.py`` и ``arcbuilder/`` лежат в корне архива."""
+    name = f"arc-v{version}-builder-wispbyte.zip"
+    path = out_dir / name
+    write_zip(root, path, rel_paths, mtime, strip=BUILDER_DIR)
+    return Archive(
+        part="builder-wispbyte",
         name=name,
         path=path,
         files=len(rel_paths),
@@ -278,6 +310,23 @@ def copy_windows_client(source: Path, out_dir: Path) -> Archive:
         files=1,
         size=len(data),
         sha256=hashlib.sha256(data).hexdigest(),
+    )
+
+
+def copy_client_extra(root: Path, out_dir: Path, rel_path: str, part: str) -> Archive:
+    """Копирует файл из ``client/`` в папку версии (рядом с ``arc-client.exe``)."""
+    source = root / rel_path
+    if not source.is_file():
+        raise SystemExit(f"файл {source} не найден")
+    path = out_dir / source.name
+    path.write_bytes(source.read_bytes())
+    return Archive(
+        part=part,
+        name=path.name,
+        path=path,
+        files=1,
+        size=path.stat().st_size,
+        sha256=sha256_file(path),
     )
 
 
@@ -313,7 +362,8 @@ def release_notes(version: str, commit: str | None, built: list[Archive], skippe
     lines += [
         "",
         "Формат: tar + xz (LZMA2, пресет 9e, lc=4, pb=0) — максимальное сжатие;",
-        f"ZIP — только {f'arc-v{version}-wispbyte.zip'} (для загрузки через панель).",
+        "ZIP — только для загрузки через панель: "
+        f"arc-v{version}-wispbyte.zip (сервер) и arc-v{version}-builder-wispbyte.zip (сборщик).",
         "arc-client.exe собран без цифровой подписи: Windows SmartScreen может показать предупреждение.",
         "",
         "Как распаковать:",
@@ -345,6 +395,7 @@ def build_release(
     built: list[Archive] = []
     skipped: list[str] = []
     server_paths: list[str] = []
+    builder_paths: list[str] = []
     for part in parts:
         rel_paths = select_files(paths, part)
         if not rel_paths:
@@ -353,11 +404,17 @@ def build_release(
         built.append(build_part(root, out_dir, version, part, rel_paths, mtime))
         if part == "server":
             server_paths = rel_paths
+        if part == "builder":
+            builder_paths = rel_paths
     out_dir.mkdir(parents=True, exist_ok=True)
     if server_paths:
         built.append(build_wispbyte_zip(root, out_dir, version, server_paths, mtime))
+    if builder_paths:
+        built.append(build_builder_zip(root, out_dir, version, builder_paths, mtime))
     if exe is not None:
         built.append(copy_windows_client(exe, out_dir))
+        for rel_path, part in CLIENT_EXTRAS:
+            built.append(copy_client_extra(root, out_dir, rel_path, part))
     (out_dir / "SHA256SUMS.txt").write_text(
         "".join(f"{item.sha256}  {item.name}\n" for item in built), encoding="utf-8"
     )
@@ -377,7 +434,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--parts",
         default=",".join(PARTS),
-        help="части через запятую: full, server, client (по умолчанию все)",
+        help="части через запятую: full, server, client, builder (по умолчанию все)",
     )
     parser.add_argument("--version", help="версия вместо значения из pyproject.toml")
     parser.add_argument(

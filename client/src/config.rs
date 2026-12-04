@@ -9,6 +9,12 @@ use serde::{Deserialize, Serialize};
 
 const FILE_NAME: &str = "client.json";
 
+/// Файл настроек рядом с программой: адрес сервера, заданный тем, кто её распространяет.
+pub const PORTABLE_FILE_NAME: &str = "arc-client.json";
+
+/// Адрес сервера, который используется, если нигде не задан другой.
+pub const DEFAULT_SERVER_URL: &str = "https://fog.wisp.uno";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeChoice {
@@ -36,7 +42,7 @@ pub struct ClientConfig {
 impl Default for ClientConfig {
     fn default() -> Self {
         Self {
-            server_url: String::new(),
+            server_url: DEFAULT_SERVER_URL.to_owned(),
             device_uid: new_device_uid(),
             device_name: default_device_name(),
             theme: ThemeChoice::System,
@@ -82,6 +88,139 @@ impl ClientConfig {
         restrict_permissions(&tmp);
         fs::rename(&tmp, dir.join(FILE_NAME))
             .map_err(|err| format!("Не удалось сохранить настройки: {err}"))
+    }
+}
+
+/// Настройки из файла рядом с программой (`arc-client.json`).
+///
+/// В файле важен только адрес сервера: остальные настройки личные, они хранятся
+/// в `client.json` в папке пользователя и не зависят от места запуска программы.
+/// Неизвестные поля игнорируются, чтобы файл из будущих версий не ломал запуск.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PortableConfig {
+    pub server_url: String,
+}
+
+impl PortableConfig {
+    /// Читает файл из папки программы.
+    ///
+    /// Отсутствие файла — норма (`Ok(None)`). Испорченный файл не изменяется
+    /// и не используется: его не переименовывают, чтобы не трогать чужую папку.
+    pub fn load(dir: &Path) -> Result<Option<Self>, String> {
+        let path = dir.join(PORTABLE_FILE_NAME);
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(err) => return Err(format!("Не удалось прочитать {}: {err}", path.display())),
+        };
+        // Блокнот Windows может сохранить файл с меткой порядка байтов (BOM).
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+        serde_json::from_str::<Self>(text)
+            .map(Some)
+            .map_err(|err| format!("Файл {} не разобран: {err}", path.display()))
+    }
+}
+
+/// Откуда взят адрес сервера.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServerSource {
+    /// Параметр `--server`.
+    CommandLine,
+    /// Файл `arc-client.json` рядом с программой.
+    PortableFile,
+    /// Сохранённые настройки пользователя.
+    Saved,
+    /// Встроенный адрес по умолчанию.
+    Default,
+}
+
+impl ServerSource {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::CommandLine => "параметр --server",
+            Self::PortableFile => "файл arc-client.json рядом с программой",
+            Self::Saved => "сохранённые настройки",
+            Self::Default => "адрес по умолчанию",
+        }
+    }
+
+    /// Адрес задан файлом рядом с программой: в окне его не меняют.
+    pub fn locked(&self) -> bool {
+        *self == Self::PortableFile
+    }
+}
+
+/// Итоговый адрес сервера и его источник.
+///
+/// Приоритет: `--server`, файл рядом с программой, сохранённые настройки,
+/// встроенный адрес. Пустые значения пропускаются.
+pub fn resolve_server_url(
+    cli: Option<&str>,
+    portable: &str,
+    saved: &str,
+) -> (String, ServerSource) {
+    let candidates = [
+        (cli.unwrap_or_default(), ServerSource::CommandLine),
+        (portable, ServerSource::PortableFile),
+        (saved, ServerSource::Saved),
+    ];
+    for (value, source) in candidates {
+        let trimmed = value.trim();
+        if !trimmed.is_empty() {
+            // Настройки по умолчанию тоже содержат адрес: если файла ещё нет,
+            // источником остаётся умолчание, а не «сохранённые настройки».
+            let source = if source == ServerSource::Saved && trimmed == DEFAULT_SERVER_URL {
+                ServerSource::Default
+            } else {
+                source
+            };
+            return (trimmed.to_owned(), source);
+        }
+    }
+    (DEFAULT_SERVER_URL.to_owned(), ServerSource::Default)
+}
+
+/// Папка, из которой запущена программа.
+pub fn exe_dir() -> Option<PathBuf> {
+    env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(Path::to_path_buf))
+}
+
+/// Что известно о файле настроек рядом с программой.
+#[derive(Debug, Clone, Default)]
+pub struct Portable {
+    /// Путь к файлу, если он существует.
+    pub path: Option<PathBuf>,
+    pub config: PortableConfig,
+    /// Предупреждение, если файл есть, но не прочитан или не разобран.
+    pub warning: Option<String>,
+}
+
+impl Portable {
+    /// Ищет `arc-client.json` рядом с запущенной программой.
+    pub fn detect() -> Self {
+        match exe_dir() {
+            Some(dir) => Self::from_dir(&dir),
+            None => Self::default(),
+        }
+    }
+
+    pub fn from_dir(dir: &Path) -> Self {
+        match PortableConfig::load(dir) {
+            Ok(Some(config)) => Self {
+                path: Some(dir.join(PORTABLE_FILE_NAME)),
+                config,
+                warning: None,
+            },
+            Ok(None) => Self::default(),
+            Err(warning) => Self {
+                path: Some(dir.join(PORTABLE_FILE_NAME)),
+                config: PortableConfig::default(),
+                warning: Some(warning),
+            },
+        }
     }
 }
 
@@ -198,6 +337,7 @@ mod tests {
     #[test]
     fn defaults_are_valid() {
         let config = ClientConfig::default();
+        assert_eq!(config.server_url, DEFAULT_SERVER_URL);
         assert_eq!(config.device_uid.len(), 64);
         assert!(config.device_uid.chars().all(|ch| ch.is_ascii_hexdigit()));
         assert!(config.animations);
@@ -233,6 +373,76 @@ mod tests {
         assert_eq!(recovered.device_uid.len(), 64);
         assert!(dir.join(format!("{FILE_NAME}.bad")).exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn server_url_precedence() {
+        let (url, source) = resolve_server_url(
+            Some(" https://cli.example.org "),
+            "https://file.example.org",
+            "https://saved.example.org",
+        );
+        assert_eq!(url, "https://cli.example.org");
+        assert_eq!(source, ServerSource::CommandLine);
+
+        let (url, source) = resolve_server_url(
+            None,
+            "https://file.example.org",
+            "https://saved.example.org",
+        );
+        assert_eq!(url, "https://file.example.org");
+        assert_eq!(source, ServerSource::PortableFile);
+        assert!(source.locked());
+        assert!(!ServerSource::Saved.locked());
+
+        let (url, source) = resolve_server_url(None, "  ", "https://saved.example.org");
+        assert_eq!(url, "https://saved.example.org");
+        assert_eq!(source, ServerSource::Saved);
+
+        // Пустой адрес в старом файле настроек не мешает адресу по умолчанию.
+        let (url, source) = resolve_server_url(None, "", "");
+        assert_eq!(url, DEFAULT_SERVER_URL);
+        assert_eq!(source, ServerSource::Default);
+        assert!(!source.label().is_empty());
+
+        // Пока файла настроек нет, там лежит адрес по умолчанию — он и остаётся источником.
+        let fresh = ClientConfig::default();
+        let (url, source) = resolve_server_url(None, "", &fresh.server_url);
+        assert_eq!(url, DEFAULT_SERVER_URL);
+        assert_eq!(source, ServerSource::Default);
+    }
+
+    #[test]
+    fn portable_file_is_optional_and_never_modified() {
+        let dir = temp_dir("portable");
+        let path = dir.join(PORTABLE_FILE_NAME);
+        assert!(PortableConfig::load(&dir).unwrap().is_none());
+        assert!(Portable::from_dir(&dir).path.is_none());
+
+        fs::write(&path, "{ это не json").unwrap();
+        assert!(PortableConfig::load(&dir).is_err());
+        let broken = Portable::from_dir(&dir);
+        assert_eq!(broken.path.as_deref(), Some(path.as_path()));
+        assert!(broken.warning.is_some());
+        assert!(broken.config.server_url.is_empty());
+        assert!(path.exists(), "испорченный файл остаётся на месте");
+
+        fs::write(&path, "\u{feff}{\"server_url\": \"https://fog.wisp.uno\"}").unwrap();
+        let loaded = PortableConfig::load(&dir).unwrap().unwrap();
+        assert_eq!(loaded.server_url, DEFAULT_SERVER_URL);
+        assert!(Portable::from_dir(&dir).warning.is_none());
+
+        fs::write(&path, "{\"future\": 1}").unwrap();
+        let loaded = PortableConfig::load(&dir).unwrap().unwrap();
+        assert!(loaded.server_url.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shipped_portable_file_matches_the_default() {
+        let config: PortableConfig =
+            serde_json::from_str(include_str!("../arc-client.json")).unwrap();
+        assert_eq!(config.server_url, DEFAULT_SERVER_URL);
     }
 
     #[test]

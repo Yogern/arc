@@ -30,6 +30,7 @@ from arc.models import App, BuildJob, User, utcnow
 from arc.security import constant_time_eq, hash_token
 
 SOURCE_TOKEN_TTL = timedelta(hours=6)
+CALLBACK_TOKEN_TTL = timedelta(hours=6)
 CALLBACK_HEADER = "X-ARC-Callback-Token"
 SOURCE_HEADER = "X-ARC-Source-Token"
 
@@ -146,7 +147,10 @@ def trigger(db: Session, settings: Settings, build: BuildJob) -> None:
 
 
 def check_callback_token(build: BuildJob, token: str) -> bool:
+    """Одноразовый токен обратного вызова: действует 6 часов с начала сборки."""
     if not build.callback_token_hash or not token:
+        return False
+    if build.started_at is not None and build.started_at + CALLBACK_TOKEN_TTL <= utcnow():
         return False
     return constant_time_eq(hash_token(token), build.callback_token_hash)
 

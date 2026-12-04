@@ -3,9 +3,10 @@
 
 Панель запускает один основной процесс, поэтому здесь в одном дереве процессов:
 
-1. миграции базы данных (``alembic upgrade head``);
-2. фоновый обработчик задач (``python -m arc.worker``);
-3. веб-сервер (``uvicorn arc.main:app``).
+1. проверка версии Python, установленных зависимостей и свободного места на диске;
+2. миграции базы данных (``alembic upgrade head``);
+3. фоновый обработчик задач (``python -m arc.worker``);
+4. веб-сервер (``uvicorn arc.main:app``).
 
 Запуск (команда запуска в панели): ``python deploy/wispbyte/start.py``
 
@@ -16,8 +17,11 @@
 from __future__ import annotations
 
 import base64
+import importlib.metadata
+import importlib.util
 import os
 import secrets
+import shutil
 import signal
 import subprocess
 import sys
@@ -28,6 +32,40 @@ LOG = "[arc]"
 UVICORN_LOG_LEVELS = frozenset({"critical", "error", "warning", "info", "debug", "trace"})
 WORKER_STABLE_SECONDS = 300.0
 STOP_TIMEOUT_SECONDS = 20.0
+MIN_PYTHON = (3, 11)
+LOW_DISK_MB = 150
+# Модуль → пакет: без них сервер не запустится, а сообщение об ошибке импорта непонятно.
+REQUIRED_MODULES = (
+    ("fastapi", "fastapi"),
+    ("uvicorn", "uvicorn"),
+    ("sqlalchemy", "sqlalchemy"),
+    ("alembic", "alembic"),
+    ("pydantic", "pydantic"),
+    ("pydantic_settings", "pydantic-settings"),
+    ("jinja2", "jinja2"),
+    ("multipart", "python-multipart"),
+    ("argon2", "argon2-cffi"),
+    ("cryptography", "cryptography"),
+    ("asn1crypto", "asn1crypto"),
+    ("httpx", "httpx"),
+    ("segno", "segno"),
+    ("olefile", "olefile"),
+    ("pefile", "pefile"),
+    ("defusedxml", "defusedxml"),
+    # Транзитивные: без них импорт сервера падает с непонятным сообщением.
+    ("opentelemetry", "opentelemetry-api"),
+    ("anyio", "anyio"),
+    ("h11", "h11"),
+    ("click", "click"),
+    ("markupsafe", "MarkupSafe"),
+    ("mako", "Mako"),
+    ("pydantic_core", "pydantic-core"),
+    ("cffi", "cffi"),
+    ("typing_extensions", "typing-extensions"),
+    ("certifi", "certifi"),
+    ("httpcore", "httpcore"),
+    ("idna", "idna"),
+)
 
 
 def say(message: str) -> None:
@@ -46,6 +84,89 @@ def find_root() -> Path:
         if (candidate / "pyproject.toml").is_file() and (candidate / "arc" / "main.py").is_file():
             return candidate
     raise fail("не найден корень проекта ARC (нужны pyproject.toml и arc/main.py)")
+
+
+def check_python() -> None:
+    if sys.version_info < MIN_PYTHON:
+        raise fail(
+            f"нужен Python {MIN_PYTHON[0]}.{MIN_PYTHON[1]} или новее, " f"а запущен {sys.version.split()[0]}"
+        )
+
+
+def _pinned_versions(path: Path) -> dict[str, str]:
+    """Точные версии ``name==version`` из ``requirements.txt``."""
+    pins: dict[str, str] = {}
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return pins
+    for line in lines:
+        stripped = line.split("#", 1)[0].strip()
+        if not stripped or stripped.startswith("-") or "==" not in stripped:
+            continue
+        name, _, version = stripped.partition("==")
+        name = name.split("[", 1)[0].strip()
+        if name and version.strip():
+            pins[name] = version.strip()
+    return pins
+
+
+def check_dependencies(root: Path) -> None:
+    """Понятное сообщение, если панель не установила зависимости или поставила другие версии."""
+    missing = [package for module, package in REQUIRED_MODULES if importlib.util.find_spec(module) is None]
+    if missing:
+        raise fail(
+            "не установлены зависимости: " + ", ".join(missing) + ". "
+            "Установите их командой `pip install -r requirements.txt` "
+            "(на панели Wispbyte — Startup → Additional Python Packages или REQUIREMENTS_FILE)"
+        )
+    mismatched = []
+    for name, wanted in _pinned_versions(root / "requirements.txt").items():
+        try:
+            installed = importlib.metadata.version(name)
+        except importlib.metadata.PackageNotFoundError:
+            continue
+        if installed != wanted:
+            mismatched.append(f"{name} {installed} (в requirements.txt {wanted})")
+    if mismatched:
+        say("внимание: версии зависимостей не совпадают с requirements.txt: " + ", ".join(mismatched))
+        say("перезапустите сервер, чтобы панель переустановила зависимости")
+    _check_opentelemetry()
+
+
+def _version_tuple(version: str) -> tuple[int, ...]:
+    parts = []
+    for chunk in version.split(".")[:2]:
+        digits = "".join(char for char in chunk if char.isdigit())
+        parts.append(int(digits) if digits else 0)
+    return tuple(parts)
+
+
+def _check_opentelemetry() -> None:
+    """FastAPI 0.165.1 не работает с opentelemetry-api 1.46+: каждая страница отдаёт 500."""
+    try:
+        installed = importlib.metadata.version("opentelemetry-api")
+    except importlib.metadata.PackageNotFoundError:
+        return
+    if _version_tuple(installed) >= (1, 46):
+        raise fail(
+            f"установлен opentelemetry-api {installed}, с которым FastAPI не работает: все страницы "
+            "отдают 500. Нужен opentelemetry-api 1.45.x из requirements.txt — выполните "
+            "`pip install -r requirements.txt` (на панели Wispbyte — перезапуск с REQUIREMENTS_FILE)"
+        )
+
+
+def report_disk(root: Path) -> None:
+    """Свободное место: на бесплатном тарифе его мало, и об этом лучше знать заранее."""
+    try:
+        usage = shutil.disk_usage(root)
+    except OSError:
+        return
+    megabyte = 1024 * 1024
+    free_mb = usage.free / megabyte
+    say(f"диск: свободно {free_mb:.0f} МБ из {usage.total / megabyte:.0f} МБ")
+    if free_mb < LOW_DISK_MB:
+        say("внимание: на диске мало места — загрузки и резервные копии могут не поместиться")
 
 
 def env_file(root: Path) -> Path:
@@ -293,7 +414,9 @@ def supervise(server_command: list[str], worker_command: list[str], env: dict[st
 
 
 def main() -> int:
+    check_python()
     root = find_root()
+    check_dependencies(root)
     env = prepare_environment(root)
     settings = load_settings()
     ensure_directories(root, settings)
@@ -302,6 +425,7 @@ def main() -> int:
     say(f"ARC {settings.arc_env}, Python {sys.version.split()[0]}, каталог {root}")
     say(f"база данных: {'SQLite' if settings.is_sqlite else 'PostgreSQL'}; хранилище: {settings.storage_dir}")
     say(f"веб-сервер: порт {port}, публичный адрес {settings.app_base_url}")
+    report_disk(root)
 
     run_step("миграции", [sys.executable, "-m", "alembic", "upgrade", "head"], env, root)
     run_step("проверка конфигурации", [sys.executable, "-m", "arc.cli", "check-config"], env, root)
