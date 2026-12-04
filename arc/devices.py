@@ -99,7 +99,6 @@ def register_device(
     ).scalar_one_or_none()
     if existing is not None and existing.revoked_at is None:
         raise DeviceError("Это устройство уже зарегистрировано. Отзовите регистрацию в аккаунте и повторите.")
-
     token = generate_token(32)
     if existing is not None:
         # Повторная регистрация после отзыва: используем ту же запись.
@@ -108,13 +107,25 @@ def register_device(
         device.revoked_at = None
         device.revoked_by = None
     else:
-        device = Device(
-            user_id=row.user_id,
-            device_uid=device_uid,
-            token_hash=hash_token(token),
-            platform="windows",
-        )
-        db.add(device)
+        # Гостевая регистрация того же устройства превращается в привязанную:
+        # привязка к аккаунту — необязательный шаг, а не новая регистрация.
+        device = db.execute(
+            select(Device).where(Device.device_uid == device_uid, Device.user_id.is_(None))
+        ).scalar_one_or_none()
+        if device is None:
+            device = Device(
+                user_id=row.user_id,
+                device_uid=device_uid,
+                token_hash=hash_token(token),
+                platform="windows",
+            )
+            db.add(device)
+        else:
+            device.user_id = row.user_id
+            device.token_hash = hash_token(token)
+            device.revoked_at = None
+            device.revoked_by = None
+    device.is_guest = False
     device.name = (name or "").strip()[:100]
     device.client_version = (client_version or "").strip()[:40]
     device.consent_version = CONSENT_VERSION
@@ -137,6 +148,61 @@ def register_device(
             "name_sent": bool(device.name),
             "consent_version": CONSENT_VERSION,
         },
+        ip=ip,
+        user_agent=user_agent,
+    )
+    return device, token
+
+
+def register_guest_device(
+    db: Session,
+    *,
+    device_uid: str,
+    name: str = "",
+    client_version: str = "",
+    ip: str | None = None,
+    user_agent: str | None = None,
+) -> tuple[Device, str]:
+    """Гостевая регистрация без кода: клиент готов к работе сразу после запуска.
+
+    Имя компьютера не сохраняется, если пользователь не задал его сам.
+    Повторный запуск того же устройства переиспользует запись и выдаёт новый токен.
+    """
+    device_uid = (device_uid or "").strip()
+    if not DEVICE_UID_RE.match(device_uid):
+        raise DeviceError("Некорректный идентификатор устройства")
+    device = db.execute(
+        select(Device).where(Device.device_uid == device_uid, Device.user_id.is_(None))
+    ).scalar_one_or_none()
+    token = generate_token(32)
+    if device is None:
+        device = Device(
+            user_id=None,
+            is_guest=True,
+            device_uid=device_uid,
+            token_hash=hash_token(token),
+            platform="windows",
+        )
+        db.add(device)
+    else:
+        device.token_hash = hash_token(token)
+        device.revoked_at = None
+        device.revoked_by = None
+    device.is_guest = True
+    device.name = (name or "").strip()[:100]
+    device.client_version = (client_version or "").strip()[:40]
+    device.consent_version = CONSENT_VERSION
+    device.heartbeat_enabled = True
+    device.registered_at = utcnow()
+    device.last_seen_at = utcnow()
+    db.flush()
+    audit_record(
+        db,
+        action="device.guest_registered",
+        actor_email=None,
+        entity_type="device",
+        entity_id=device.id,
+        details={"client_version": device.client_version, "name_sent": bool(device.name)},
         ip=ip,
         user_agent=user_agent,
     )
@@ -201,6 +267,7 @@ __all__ = [
     "create_registration_code",
     "device_state",
     "register_device",
+    "register_guest_device",
     "revoke",
     "set_heartbeat",
     "state_label",

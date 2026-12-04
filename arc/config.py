@@ -59,7 +59,7 @@ class Settings(BaseSettings):
     allow_sqlite_in_production: bool = False
     storage_dir: Path = Path("data/storage")
     storage_quota_mb: int = 10240
-    max_upload_mb: int = 512
+    max_upload_mb: int = 0  # 0 — без искусственного предела (ограничивает только место на диске)
 
     # --- Сеть ---
     trusted_proxies: str = ""
@@ -123,8 +123,8 @@ class Settings(BaseSettings):
     @field_validator("max_upload_mb")
     @classmethod
     def _check_upload(cls, value: int) -> int:
-        if not 1 <= value <= 4096:
-            raise ValueError("MAX_UPLOAD_MB должен быть в диапазоне 1..4096")
+        if not 0 <= value <= 1_048_576:
+            raise ValueError("MAX_UPLOAD_MB должен быть в диапазоне 0..1048576 (0 — без предела)")
         return value
 
     @field_validator("storage_quota_mb")
@@ -201,6 +201,9 @@ class Settings(BaseSettings):
 
     @property
     def max_upload_bytes(self) -> int:
+        """Предел тела запроса в байтах; при 0 — практически безграничный (1 ТиБ)."""
+        if self.max_upload_mb <= 0:
+            return 1 << 40
         return self.max_upload_mb * 1024 * 1024
 
     def finalize(self) -> Settings:

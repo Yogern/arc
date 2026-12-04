@@ -439,13 +439,21 @@ class Assignment(Base):
 
 
 class Device(Base):
-    """Добровольно зарегистрированное устройство пользователя."""
+    """Устройство клиента ARC.
+
+    Устройство может быть привязано к аккаунту (по коду) или быть гостевым:
+    гостевая регистрация создаётся автоматически при первом запуске клиента,
+    без кода, и даёт доступ к каталогу и общим файлам.
+    """
 
     __tablename__ = "devices"
     __table_args__ = (Index("ix_devices_user", "user_id", "revoked_at"),)
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
-    user_id: Mapped[str] = mapped_column(String(32), ForeignKey("users.id", ondelete="CASCADE"))
+    user_id: Mapped[str | None] = mapped_column(
+        String(32), ForeignKey("users.id", ondelete="CASCADE"), nullable=True
+    )
+    is_guest: Mapped[bool] = mapped_column(Boolean, default=False)
     device_uid: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     name: Mapped[str] = mapped_column(String(100), default="")
     platform: Mapped[str] = mapped_column(String(30), default="windows")
@@ -460,11 +468,42 @@ class Device(Base):
         String(32), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
 
-    user: Mapped[User] = relationship("User", foreign_keys=[user_id], lazy="joined")
+    user: Mapped[User | None] = relationship("User", foreign_keys=[user_id], lazy="joined")
 
     @property
     def is_revoked(self) -> bool:
         return self.revoked_at is not None
+
+
+class SharedFile(Base):
+    """Файл, переданный через ARC: любой тип и размер, без привязки к каталогу."""
+
+    __tablename__ = "shared_files"
+    __table_args__ = (
+        Index("ix_shared_files_created", "created_at"),
+        Index("ix_shared_files_device", "uploaded_by_device_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    filename: Mapped[str] = mapped_column(String(160))
+    title: Mapped[str] = mapped_column(String(200), default="")
+    size: Mapped[int] = mapped_column(Integer, default=0)
+    sha256: Mapped[str] = mapped_column(String(64), default="", index=True)
+    content_type: Mapped[str] = mapped_column(String(100), default="application/octet-stream")
+    storage_key: Mapped[str] = mapped_column(String(200), default="")
+    is_public: Mapped[bool] = mapped_column(Boolean, default=True)
+    downloads: Mapped[int] = mapped_column(Integer, default=0)
+    uploaded_by_user_id: Mapped[str | None] = mapped_column(
+        String(32), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    uploaded_by_device_id: Mapped[str | None] = mapped_column(
+        String(32), ForeignKey("devices.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    deleted_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    deleted_by: Mapped[str | None] = mapped_column(
+        String(32), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
 
 
 class RegistrationCode(Base):

@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session as OrmSession
+from sqlalchemy.orm import selectinload
 
 from arc.audit import record as audit_record
 from arc.catalog import download_url, latest_published_versions, publish_version
@@ -29,8 +30,8 @@ from arc.constants import (
     JobKind,
     VersionStatus,
 )
-from arc.deps import get_db, get_settings, get_storage, get_store
-from arc.devices import DeviceError, authenticate, register_device, touch
+from arc.deps import Auth, get_auth, get_db, get_settings, get_storage, get_store
+from arc.devices import DeviceError, authenticate, register_device, register_guest_device, touch
 from arc.devices import revoke as revoke_device
 from arc.downloads import serve_file
 from arc.integrations import ci as ci_integration
@@ -48,14 +49,20 @@ router = APIRouter(prefix="/api", include_in_schema=False)
 
 
 class RegisterRequest(BaseModel):
+    """Регистрация устройства.
+
+    Без кода создаётся гостевое устройство: клиент готов к работе сразу после
+    запуска. С кодом устройство привязывается к аккаунту (необязательно).
+    """
+
     model_config = ConfigDict(extra="forbid")
 
-    code: str = Field(min_length=8, max_length=32)
+    code: str = Field(default="", max_length=32)
     device_uid: str = Field(min_length=16, max_length=64)
     name: str = Field(default="", max_length=100)
     client_version: str = Field(default="", max_length=40)
-    consent: bool
-    consent_version: str = Field(max_length=20)
+    consent: bool = True
+    consent_version: str = Field(default="", max_length=20)
 
 
 class HeartbeatRequest(BaseModel):
@@ -123,7 +130,35 @@ def _version_payload(version: Version | None, settings: Settings) -> dict[str, A
     }
 
 
-def _app_payload(app: App, version: Version | None, settings: Settings) -> dict[str, Any]:
+MAX_VERSIONS_PER_APP = 20
+
+
+def _published_versions(db: OrmSession, app_ids: list[str]) -> dict[str, list[Version]]:
+    """Все опубликованные версии приложений: новые сверху, не больше MAX_VERSIONS_PER_APP."""
+    if not app_ids:
+        return {}
+    rows = list(
+        db.execute(
+            select(Version)
+            .where(Version.app_id.in_(app_ids), Version.status == VersionStatus.PUBLISHED.value)
+            .order_by(Version.published_at.desc(), Version.created_at.desc())
+            .options(selectinload(Version.artifact))
+        ).scalars()
+    )
+    grouped: dict[str, list[Version]] = {}
+    for version in rows:
+        bucket = grouped.setdefault(version.app_id, [])
+        if len(bucket) < MAX_VERSIONS_PER_APP:
+            bucket.append(version)
+    return grouped
+
+
+def _app_payload(
+    app: App,
+    version: Version | None,
+    settings: Settings,
+    versions: list[Version] | None = None,
+) -> dict[str, Any]:
     return {
         "slug": app.slug,
         "name": app.name,
@@ -135,12 +170,21 @@ def _app_payload(app: App, version: Version | None, settings: Settings) -> dict[
         "license": app.license,
         "page_url": f"/apps/{app.slug}",
         "latest": _version_payload(version, settings),
+        "versions": [_version_payload(item, settings) for item in (versions or [])],
     }
+
+
+def is_admin_request(request: Request) -> bool:
+    """Администратор не ограничивается лимитами запросов: он управляет сервером."""
+    auth = getattr(request.state, "auth", None)
+    return bool(auth is not None and auth.is_admin)
 
 
 def _rate_limit(
     db: OrmSession, request: Request, settings: Settings, key: str, limit: int, window: int
 ) -> None:
+    if is_admin_request(request):
+        return
     result = hit(db, f"api:{key}:{client_ip(request, settings)}", limit, window)
     if not result.allowed:
         db.commit()
@@ -190,23 +234,39 @@ def register(
     store: Annotated[SettingsStore, Depends(get_store)],
 ) -> JSONResponse:
     ip = client_ip(request, settings)
-    _rate_limit(db, request, settings, "register", 10, 300)
-    code_limit = hit(db, f"api:register-code:{ip}", 6, 900, block_seconds=900)
-    if not code_limit.allowed:
-        db.commit()
-        raise HTTPException(status_code=429, detail="Слишком много попыток. Повторите позже.")
+    code = (payload.code or "").strip()
+    guest = not code
+    if guest:
+        # Гостевая регистрация без кода: ограничение по числу устройств с одного адреса.
+        _rate_limit(db, request, settings, "register-guest", 60, 300)
+    else:
+        _rate_limit(db, request, settings, "register", 10, 300)
+        code_limit = hit(db, f"api:register-code:{ip}", 6, 900, block_seconds=900)
+        if not code_limit.allowed:
+            db.commit()
+            raise HTTPException(status_code=429, detail="Слишком много попыток. Повторите позже.")
     try:
-        device, token = register_device(
-            db,
-            code=payload.code,
-            device_uid=payload.device_uid,
-            name=payload.name,
-            client_version=payload.client_version,
-            consent=payload.consent,
-            consent_version=payload.consent_version,
-            ip=ip,
-            user_agent=user_agent(request),
-        )
+        if guest:
+            device, token = register_guest_device(
+                db,
+                device_uid=payload.device_uid,
+                name=payload.name,
+                client_version=payload.client_version,
+                ip=ip,
+                user_agent=user_agent(request),
+            )
+        else:
+            device, token = register_device(
+                db,
+                code=code,
+                device_uid=payload.device_uid,
+                name=payload.name,
+                client_version=payload.client_version,
+                consent=payload.consent,
+                consent_version=payload.consent_version,
+                ip=ip,
+                user_agent=user_agent(request),
+            )
     except DeviceError as exc:
         db.commit()
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -215,6 +275,7 @@ def register(
         {
             "device_id": device.id,
             "token": token,
+            "guest": device.is_guest,
             "heartbeat_interval_seconds": store.get(db, "devices.heartbeat_interval_seconds"),
             "server_time": utcnow().isoformat(),
         },
@@ -261,6 +322,7 @@ def catalog(
     request: Request,
     db: Annotated[OrmSession, Depends(get_db)],
     settings: Annotated[Settings, Depends(get_settings)],
+    auth: Annotated[Auth, Depends(get_auth)],
 ) -> dict[str, Any]:
     """Опубликованный каталог (доступен без регистрации устройства)."""
     _rate_limit(db, request, settings, "catalog", 120, 60)
@@ -268,8 +330,40 @@ def catalog(
         db.execute(select(App).where(App.status == AppStatus.PUBLISHED.value).order_by(App.name)).scalars()
     )
     versions = latest_published_versions(db, [app.id for app in apps])
+    history = _published_versions(db, [app.id for app in apps])
     db.commit()
-    return {"items": [_app_payload(app, versions.get(app.id), settings) for app in apps]}
+    return {
+        "items": [
+            _app_payload(app, versions.get(app.id), settings, history.get(app.id, []))
+            for app in apps
+        ]
+    }
+
+
+@router.get("/v1/client/latest")
+def client_latest(
+    request: Request,
+    db: Annotated[OrmSession, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    auth: Annotated[Auth, Depends(get_auth)],
+) -> dict[str, Any]:
+    """Последняя опубликованная версия клиента ARC для самообновления."""
+    _rate_limit(db, request, settings, "client-latest", 120, 60)
+    app = db.execute(
+        select(App).where(
+            App.slug == settings.installer_app_slug, App.status == AppStatus.PUBLISHED.value
+        )
+    ).scalar_one_or_none()
+    version: Version | None = None
+    if app is not None:
+        version = latest_published_versions(db, [app.id]).get(app.id)
+    db.commit()
+    payload = _version_payload(version, settings)
+    return {
+        "available": payload is not None and payload["file"] is not None,
+        "slug": settings.installer_app_slug,
+        "version": payload,
+    }
 
 
 @router.get("/v1/assignments")
@@ -283,6 +377,10 @@ def assignments(
     from arc.assignments import visible_for_user
 
     _rate_limit(db, request, settings, "assignments", 60, 60)
+    if device.user_id is None:
+        # Гостевое устройство: персональных назначений нет, доступен весь каталог.
+        db.commit()
+        return {"items": []}
     items = visible_for_user(db, device.user_id)
     db.commit()
     return {

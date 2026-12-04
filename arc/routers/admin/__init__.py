@@ -2,10 +2,11 @@
 
 from fastapi import APIRouter
 
-from arc.routers.admin import catalog, ops, people
+from arc.routers.admin import catalog, files, ops, people
 
 router = APIRouter()
 router.include_router(catalog.router)
+router.include_router(files.router)
 router.include_router(people.router)
 router.include_router(ops.router)
 

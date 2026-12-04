@@ -71,6 +71,7 @@ from arc.models import (
 )
 from arc.netutil import client_ip, user_agent
 from arc.packages import PackageError
+from arc.releases import quick_release_upload, suggest_next_version
 from arc.routers.auth import flash_and_redirect
 from arc.settings_store import SettingsStore, list_categories
 from arc.storage import Storage
@@ -262,7 +263,9 @@ def app_new_form(
             "categories": list_categories(store, db),
             "windows_versions": WINDOWS_VERSIONS,
             "architectures": ARCHITECTURES,
-            "max_upload_mb": min(int(store.get(db, "uploads.max_size_mb")), settings.max_upload_mb),
+            "max_upload_mb": min(
+                int(store.get(db, "uploads.max_size_mb")), settings.max_upload_mb or 1_048_576
+            ),
             "allowed_extensions": store.get(db, "uploads.allowed_extensions"),
         },
         auth=auth,
@@ -469,12 +472,64 @@ def app_detail(
             "architectures": ARCHITECTURES,
             "delete_blockers": app_delete_blockers(db, app),
             "require_clean_av": store.get(db, "publishing.require_clean_av"),
-            "max_upload_mb": min(int(store.get(db, "uploads.max_size_mb")), settings.max_upload_mb),
+            "max_upload_mb": min(
+                int(store.get(db, "uploads.max_size_mb")), settings.max_upload_mb or 1_048_576
+            ),
             "allowed_extensions": store.get(db, "uploads.allowed_extensions"),
             "media_url": lambda asset: media_url(asset, settings),
+            "next_version": suggest_next_version(versions[0].version if versions else None),
         },
         auth=auth,
         db=db,
+    )
+
+
+@router.post("/apps/{app_id}/quick-release")
+async def quick_release(
+    app_id: str,
+    request: Request,
+    db: Annotated[OrmSession, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    store: Annotated[SettingsStore, Depends(get_store)],
+    storage: Annotated[Storage, Depends(get_storage)],
+    admin: Annotated[User, Depends(require_writer)],
+    auth: Annotated[Auth, Depends(get_auth)],
+    form: Annotated[Any, Depends(read_form)],
+) -> Response:
+    """Выпуск обновления одним действием: файл + версия → версия сразу опубликована.
+
+    Без карантина и обязательных проверок: администратор — источник истины.
+    """
+    app = _get_app_or_404(db, app_id)
+    upload = form.get("file")
+    if upload is None or not hasattr(upload, "read") or not getattr(upload, "filename", ""):
+        return flash_and_redirect(auth, db, f"/admin/apps/{app.id}", "Выберите файл обновления.", "error")
+    try:
+        version = await quick_release_upload(
+            app,
+            str(form.get("version") or ""),
+            upload,  # type: ignore[arg-type]
+            db=db,
+            storage=storage,
+            settings=settings,
+            store=store,
+            actor=admin,
+            changelog=str(form.get("changelog") or ""),
+        )
+    except (CatalogError, PackageError) as exc:
+        db.rollback()
+        return flash_and_redirect(auth, db, f"/admin/apps/{app.id}", str(exc), "error")
+    except OSError as exc:
+        db.rollback()
+        return flash_and_redirect(
+            auth, db, f"/admin/apps/{app.id}", f"Не удалось сохранить файл: {exc}", "error"
+        )
+    db.commit()
+    return flash_and_redirect(
+        auth,
+        db,
+        f"/admin/apps/{app.id}",
+        f"Обновление {version.version} опубликовано и сразу доступно клиентам.",
     )
 
 

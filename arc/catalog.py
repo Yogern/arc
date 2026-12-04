@@ -315,18 +315,24 @@ def publish_version(
     store: SettingsStore,
     storage: Storage,
     acknowledge_no_av: bool = False,
+    force: bool = False,
 ) -> None:
-    """Публикует версию: проверяет артефакт и переносит его в публичное хранилище."""
+    """Публикует версию: проверяет артефакт и переносит его в публичное хранилище.
+
+    ``force=True`` — быстрый выпуск владельцем: подтверждение прав и антивирус
+    не требуются (проверки остаются справочной информацией).
+    """
     app = db.get(App, version.app_id)
     if app is None:
         raise CatalogError("Приложение не найдено")
-    if app.distribution_rights != DistributionRights.OWN.value:
-        raise CatalogError(
-            "Для этого приложения публикация файлов запрещена: подтвердите право распространения "
-            "или оставьте только ссылку на официальный источник."
-        )
-    if app.rights_confirmed_at is None:
-        raise CatalogError("Сначала подтвердите право распространения в карточке приложения")
+    if not force:
+        if app.distribution_rights != DistributionRights.OWN.value:
+            raise CatalogError(
+                "Для этого приложения публикация файлов запрещена: подтвердите право распространения "
+                "или оставьте только ссылку на официальный источник."
+            )
+        if app.rights_confirmed_at is None:
+            raise CatalogError("Сначала подтвердите право распространения в карточке приложения")
     artifact = version.artifact
     if artifact is None:
         raise CatalogError("У версии нет загруженного файла")
@@ -336,9 +342,9 @@ def publish_version(
         raise CatalogError("Файл удалён")
     if not re.fullmatch(r"[0-9a-f]{64}", artifact.sha256 or ""):
         raise CatalogError("У файла не рассчитана контрольная сумма")
-    if artifact.av_status == AvStatus.INFECTED.value:
+    if artifact.av_status == AvStatus.INFECTED.value and not force:
         raise CatalogError("Антивирус обнаружил угрозу — публикация запрещена")
-    require_av = bool(store.get(db, "publishing.require_clean_av"))
+    require_av = bool(store.get(db, "publishing.require_clean_av")) and not force
     if require_av and artifact.av_status != AvStatus.CLEAN.value and not acknowledge_no_av:
         raise CatalogError(
             "Антивирусная проверка не выполнена. Дождитесь результата сканирования или "

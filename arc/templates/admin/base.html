@@ -5,6 +5,7 @@
       <div class="group-title">Каталог</div>
       <a href="/admin"{% if current_path == '/admin' %} aria-current="page"{% endif %}>{{ icon('gauge') }}Сводка</a>
       <a href="/admin/apps"{% if current_path.startswith('/admin/apps') or current_path.startswith('/admin/versions') or current_path.startswith('/admin/artifacts') %} aria-current="page"{% endif %}>{{ icon('package') }}Приложения</a>
+      <a href="/admin/files"{% if current_path.startswith('/admin/files') %} aria-current="page"{% endif %}>{{ icon('folder') }}Файлы</a>
       <a href="/admin/builds"{% if current_path.startswith('/admin/builds') %} aria-current="page"{% endif %}>{{ icon('hammer') }}Сборки</a>
       <a href="/admin/assignments"{% if current_path.startswith('/admin/assignments') %} aria-current="page"{% endif %}>{{ icon('user-check') }}Назначения</a>
       <div class="group-title">Люди</div>
