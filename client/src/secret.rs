@@ -83,7 +83,7 @@ mod dpapi {
     use windows_sys::Win32::Security::Cryptography::{
         CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
     };
-    use windows_sys::Win32::System::Memory::LocalFree;
+    use windows_sys::Win32::Foundation::LocalFree;
 
     /// Шифрует данные ключом текущего пользователя Windows (DPAPI).
     pub fn protect(data: &[u8]) -> Result<Vec<u8>, String> {
