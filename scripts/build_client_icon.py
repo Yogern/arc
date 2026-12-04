@@ -60,15 +60,18 @@ def render(size: int) -> list[list[tuple[int, int, int, int]]]:
             # Рамка и заливка — непересекающиеся области: рамка снаружи, заливка внутри.
             inner = coverage(rounded_rect_distance(x, y, 0.5 - inset, max(radius - inset, 0.02)), size)
             band = max(0.0, background - inner)
-            letter = coverage(
-                min(
-                    distance_to_segment(x, y, 0.28, 0.72, 0.50, 0.25),
-                    distance_to_segment(x, y, 0.50, 0.25, 0.72, 0.72),
-                    distance_to_segment(x, y, 0.36, 0.57, 0.64, 0.57),
+            letter = (
+                coverage(
+                    min(
+                        distance_to_segment(x, y, 0.28, 0.72, 0.50, 0.25),
+                        distance_to_segment(x, y, 0.50, 0.25, 0.72, 0.72),
+                        distance_to_segment(x, y, 0.36, 0.57, 0.64, 0.57),
+                    )
+                    - half,
+                    size,
                 )
-                - half,
-                size,
-            ) * background
+                * background
+            )
             channels = []
             for index in range(3):
                 value = ACCENT[index] * inner + ACCENT_HOVER[index] * band
@@ -116,7 +119,14 @@ def resize(image: list[list[tuple[int, int, int, int]]], size: int) -> list[list
             if a <= 0:
                 row.append((0, 0, 0, 0))
             else:
-                row.append((round(r / a), round(g / a), round(b / a), round(a / (scale_sum(vertical[y]) * scale_sum(horizontal[x])))))
+                row.append(
+                    (
+                        round(r / a),
+                        round(g / a),
+                        round(b / a),
+                        round(a / (scale_sum(vertical[y]) * scale_sum(horizontal[x]))),
+                    )
+                )
         out.append(row)
     return out
 
@@ -166,7 +176,7 @@ def main() -> None:
     header = struct.pack("<HHH", 0, 1, len(SIZES))
     offset = 6 + 16 * len(SIZES)
     entries = bytearray()
-    for size, blob in zip(SIZES, blobs):
+    for size, blob in zip(SIZES, blobs, strict=True):
         entries += struct.pack(
             "<BBBBHHII",
             0 if size >= 256 else size,

@@ -6,4 +6,4 @@
 from arcverify.authenticode import SignatureInfo, inspect_file
 
 __all__ = ["SignatureInfo", "inspect_file"]
-__version__ = "0.1.0"
+__version__ = "0.2.0"

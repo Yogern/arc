@@ -3,8 +3,9 @@
 ARC — каталог приложений для Windows: публичный магазин, защищённая админ-панель,
 добровольная регистрация устройств **без канала команд**, резервные копии и журнал аудита.
 
-Сервер написан на Python (FastAPI + SQLAlchemy 2 + Alembic + Jinja2). Windows-клиент в этот
-репозиторий не входит: сервер предоставляет для него JSON API (см. [docs/api.md](docs/api.md)).
+Сервер написан на Python (FastAPI + SQLAlchemy 2 + Alembic + Jinja2). Windows-клиент написан
+на Rust (egui) и лежит в `client/`; сервер предоставляет для него JSON API
+(см. [docs/api.md](docs/api.md)). Готовая сборка `arc-client.exe` — в файлах релиза.
 
 ## Что умеет
 
@@ -25,6 +26,7 @@ ARC — каталог приложений для Windows: публичный �
 - Python **3.11** или новее (проверено на 3.11.2).
 - SQLite для разработки; PostgreSQL для production (проверено на 16.2, драйвер `psycopg`).
 - Постоянный каталог для файлов (`STORAGE_DIR`): карантин, публичные файлы, резервные копии.
+- Rust 1.76+ и MSVC — только для сборки Windows-клиента из исходников.
 
 ## Быстрый старт
 
@@ -45,6 +47,28 @@ cp .env.example .env                       # заполнить SECRET_KEY и AP
 `security.require_mfa_for_admins` включена (по умолчанию), админ-панель недоступна без MFA.
 
 Подробная установка и развёртывание: [docs/installation.md](docs/installation.md).
+Для хостинга с одной точкой запуска (Wispbyte): [docs/wispbyte.md](docs/wispbyte.md).
+
+## Windows-клиент
+
+Клиент показывает назначенные приложения, скачивает файлы с проверкой SHA-256 и передаёт
+статус установки. Сервер не присылает команд: клиент только отображает каталог и выполняет
+то, что выбрал пользователь.
+
+Готовая сборка — `arc-client.exe` в файлах релиза (x86_64, без цифровой подписи: Windows
+SmartScreen может показать предупреждение). Сборка из исходников:
+
+```bash
+cd client
+cargo build --release
+```
+
+Команды без окна: `arc-client --help`, `status`, `privacy`,
+`register <код> --accept-consent`, `assignments`, `catalog`, `download <slug>`,
+`heartbeat`, `logout`, `revoke`.
+
+Проверка вёрстки без окна: `cargo run --release --example shots -- <папка>` сохраняет
+снимки всех экранов в BMP.
 
 ## Проверка
 
@@ -53,6 +77,11 @@ cp .env.example .env                       # заполнить SECRET_KEY и AP
 .venv/bin/python -m ruff check arc tests
 .venv/bin/python -m ruff format --check arc tests
 .venv/bin/alembic check                  # схема совпадает с моделями
+
+cd client                                 # Windows-клиент
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test --lib
 ```
 
 Весь набор тестов можно прогнать на PostgreSQL:

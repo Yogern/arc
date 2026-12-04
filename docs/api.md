@@ -41,7 +41,7 @@
   "code": "ABCD-EFGH-IJKL",
   "device_uid": "64-символьный случайный идентификатор устройства",
   "name": "Домашний ПК",
-  "client_version": "0.1.0",
+  "client_version": "0.2.0",
   "consent": true,
   "consent_version": "1.0"
 }
@@ -65,7 +65,7 @@
 ### `POST /api/v1/devices/heartbeat`
 
 ```json
-{"client_version": "0.1.0"}
+{"client_version": "0.2.0"}
 ```
 
 Ответ:

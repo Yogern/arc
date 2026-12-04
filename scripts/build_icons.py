@@ -29,7 +29,9 @@ signature sliders-horizontal smartphone square-pen star sun sun-moon tag termina
 type undo-2 upload user user-check user-cog user-plus user-x users users-round wifi wifi-off wrench x
 """
 
-SVG_ATTRS = 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"'
+SVG_ATTRS = (
+    'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"'
+)
 
 
 def main() -> int:
@@ -53,10 +55,14 @@ def main() -> int:
 
     out = Path(__file__).resolve().parents[1] / "arc" / "static" / "icons" / "lucide.svg"
     out.parent.mkdir(parents=True, exist_ok=True)
-    header = (
-        "<!-- Иконки Lucide (ISC). Сгенерировано scripts/build_icons.py, не редактировать вручную. -->\n"
+    header = "<!-- Иконки Lucide (ISC). Сгенерировано scripts/build_icons.py, не редактировать вручную. -->\n"
+    out.write_text(
+        header
+        + '<svg xmlns="http://www.w3.org/2000/svg" style="display:none">\n'
+        + "\n".join(symbols)
+        + "\n</svg>\n",
+        "utf-8",
     )
-    out.write_text(header + '<svg xmlns="http://www.w3.org/2000/svg" style="display:none">\n' + "\n".join(symbols) + "\n</svg>\n", "utf-8")
     print(f"Записано {len(symbols)} иконок в {out}")
     if missing:
         print("Не найдены:", ", ".join(missing))

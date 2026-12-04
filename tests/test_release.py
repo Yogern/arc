@@ -56,6 +56,19 @@ def test_version_comes_from_pyproject():
     assert release.read_version(REPO_ROOT) == expected
 
 
+def test_version_is_the_same_everywhere():
+    import arc
+    import arcverify
+
+    with (REPO_ROOT / "pyproject.toml").open("rb") as fh:
+        expected = tomllib.load(fh)["project"]["version"]
+    assert arc.__version__ == expected
+    assert arcverify.__version__ == expected
+    cargo = (REPO_ROOT / "client" / "Cargo.toml").read_text(encoding="utf-8")
+    if cargo:
+        assert f'version = "{expected}"' in cargo
+
+
 def test_parts_split_the_project():
     files = ["README.md", "arc/app.py", "tests/test_app.py", "client/main.py", "client/ui/window.py"]
     assert release.select_files(files, "full") == files
