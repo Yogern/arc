@@ -1,19 +1,16 @@
 name: ci
 
 # Проверки сервера и Windows-клиента. Запускаются при push в main и рабочие ветки
-# и при открытии pull request. Изменения только документации и служебного
-# транспорта проверки не запускают.
+# и при открытии pull request. Изменения только документации проверки не запускают.
 
 on:
   push:
     branches: [main, 'arena/**']
     paths-ignore:
-      - '_transport/**'
       - 'docs/**'
       - '**.md'
   pull_request:
     paths-ignore:
-      - '_transport/**'
       - 'docs/**'
       - '**.md'
 
