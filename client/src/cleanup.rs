@@ -170,8 +170,9 @@ fn part_path(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
-/// Выполняет план. После вызова программа должна завершиться: файл программы
-/// и папку настроек удаляет помощник, дожидаясь закрытия процесса.
+/// Выполняет план. Всё, что не занято процессом, удаляется сразу; файл
+/// запущенной программы удаляет помощник, дожидаясь закрытия процесса.
+/// Поэтому после вызова программа должна завершиться.
 pub fn execute(ctx: &Context, plan: &Plan) -> Report {
     let mut report = Report::default();
 
@@ -209,25 +210,44 @@ pub fn execute(ctx: &Context, plan: &Plan) -> Report {
         for leftover in crate::update::staging_paths(&ctx.exe) {
             files.push(leftover);
         }
-        report.deferred.push("Файл программы".to_owned());
-    }
-    if plan.selected(Kind::Settings) {
-        report.deferred.push("Папка настроек".to_owned());
     }
 
-    // Помощник запускается после всех остальных действий: он ждёт завершения
-    // процесса и только затем удаляет файл программы и папку настроек.
-    if !files.is_empty() || !dirs.is_empty() {
-        if let Err(message) = spawn_helper(&files, &dirs) {
-            // На системах без помощника (не Windows) удаляем сразу — этого
-            // достаточно для проверки логики и тестов.
+    // Сначала удаляем сразу всё, что не держит работающий процесс. Файл
+    // запущенной программы (и папку, которую она держит) удаляет помощник:
+    // он дожидается завершения клиента и повторяет удаление несколько раз.
+    let mut locked_files = Vec::new();
+    let mut locked_dirs = Vec::new();
+    for dir in &dirs {
+        match fs::remove_dir_all(dir) {
+            Ok(()) => report.removed.push(format!("Папка {}", dir.display())),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => locked_dirs.push(dir.clone()),
+        }
+    }
+    for file in &files {
+        match fs::remove_file(file) {
+            Ok(()) => report.removed.push(format!("Файл {}", file.display())),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => locked_files.push(file.clone()),
+        }
+    }
+    if !locked_files.is_empty() {
+        report.deferred.push("Файл программы".to_owned());
+    }
+    if !locked_dirs.is_empty() {
+        report.deferred.push("Папка настроек".to_owned());
+    }
+    if !locked_files.is_empty() || !locked_dirs.is_empty() {
+        if let Err(message) = spawn_helper(&locked_files, &locked_dirs) {
             if cfg!(windows) {
                 report.helper_error = Some(message);
             } else {
-                for dir in &dirs {
+                // На других системах помощника нет: пробуем ещё раз и сообщаем
+                // о том, что удалить не удалось.
+                for dir in &locked_dirs {
                     remove_dir(dir, &mut report);
                 }
-                for file in &files {
+                for file in &locked_files {
                     remove_file(file, &mut report);
                 }
             }
