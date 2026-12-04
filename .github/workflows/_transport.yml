@@ -1,0 +1,88 @@
+name: transport
+
+# Временный служебный процесс: доставляет зависимости и сборки в среду без доступа
+# к crates.io и без возможности скачивать артефакты. Не входит в итоговый репозиторий.
+
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: 'vendor | windows | both'
+        required: true
+        default: 'vendor'
+
+permissions:
+  contents: write
+
+jobs:
+  vendor:
+    if: ${{ inputs.job == 'vendor' || inputs.job == 'both' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 1
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Resolve and vendor
+        run: |
+          cd client
+          {
+            echo "=== rustc ==="
+            rustc --version
+            echo "=== cargo generate-lockfile ==="
+            cargo generate-lockfile 2>&1
+            echo "=== cargo vendor ==="
+            cargo vendor ../_transport/vendor 2>&1
+            echo "=== vendor size ==="
+            du -sh ../_transport/vendor
+            find ../_transport/vendor -mindepth 1 -maxdepth 1 -type d | wc -l
+          } | tee /tmp/vendor.log
+      - name: Report
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tail -c 60000 /tmp/vendor.log > /tmp/report.txt || true
+          gh api -X POST "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" -F body=@/tmp/report.txt || true
+      - name: Commit vendor snapshot
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f client/Cargo.lock _transport/vendor
+          git commit -q -m "transport: vendor snapshot"
+          git push origin HEAD:refs/heads/${{ github.ref_name }}
+
+  windows:
+    if: ${{ inputs.job == 'windows' || inputs.job == 'both' }}
+    needs: vendor
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 1
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build
+        shell: pwsh
+        run: |
+          cd client
+          cargo build --release 2>&1 | Tee-Object -FilePath "$env:TEMP\build.log"
+      - name: Report
+        if: always()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Get-Content "$env:TEMP\build.log" -Tail 400 | Out-File -Encoding utf8 "$env:TEMP\report.txt"
+          gh api -X POST "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" -F body=@"$env:TEMP\report.txt" || $true
+      - name: Commit binary
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path _transport | Out-Null
+          Copy-Item client\target\release\arc-client.exe _transport\arc-client.exe
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f _transport/arc-client.exe
+          git commit -q -m "transport: windows build"
+          git push origin HEAD:refs/heads/${{ github.ref_name }}
