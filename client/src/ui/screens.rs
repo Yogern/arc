@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use eframe::egui::{self, Color32, Key, Rect, Rounding, Sense, Stroke, Vec2};
 
 use crate::app::{confirm_row, error_line, ArcApp, ItemState, Screen, Tab, ToastKind};
-use crate::config::ThemeChoice;
+use crate::config::{self, ThemeChoice};
 use crate::installer;
 use crate::model::{format_bytes, format_date, format_speed, CatalogItem, FileInfo};
 use crate::ui::anim::{lerp_color, smooth};
@@ -546,6 +546,8 @@ impl ArcApp {
         let mut value = std::mem::take(&mut self.server_input);
         let error = self.error.clone();
         let busy = self.loading.privacy;
+        let locked = self.server_source.locked();
+        let warning = self.portable_warning.clone().unwrap_or_default();
         let top = self.centered_top(ui, Screen::Connect, 18.0);
         let rect = centered(ui, 520.0, top, |ui| {
             let kit = UiKit::new(ui, p, alpha, animations);
@@ -560,26 +562,44 @@ impl ArcApp {
                         kit.ui.add_space(6.0);
                         kit.text("Подключение к ARC", 600, 22.0, p.text);
                         kit.paragraph(
-                            "Укажите адрес сервера ARC, который выдал вам администратор.",
+                            if locked {
+                                "Адрес сервера задан файлом arc-client.json рядом с программой."
+                            } else {
+                                "Укажите адрес сервера ARC, который выдал вам администратор."
+                            },
                             400,
                             14.0,
                             p.text_muted,
                         );
                         kit.ui.add_space(8.0);
                         let width = kit.ui.available_width();
-                        let response = kit.field(
-                            "Адрес сервера",
-                            &mut value,
-                            "https://arc.example.org",
-                            width,
-                            false,
-                        );
-                        if response.lost_focus()
-                            && kit.ui.input(|input| input.key_pressed(Key::Enter))
-                        {
-                            submit = true;
+                        if locked {
+                            // Адрес из файла не редактируется в окне: иначе он снова
+                            // сменится при следующем запуске и токен перестанет подходить.
+                            kit.text("Адрес сервера", 500, 13.0, p.text_muted);
+                            kit.mono(&value, 15.0, p.text);
+                            kit.paragraph(
+                                "Чтобы сменить сервер, измените этот файл или удалите его.",
+                                400,
+                                12.5,
+                                p.text_faint,
+                            );
+                        } else {
+                            let response = kit.field(
+                                "Адрес сервера",
+                                &mut value,
+                                config::DEFAULT_SERVER_URL,
+                                width,
+                                false,
+                            );
+                            if response.lost_focus()
+                                && kit.ui.input(|input| input.key_pressed(Key::Enter))
+                            {
+                                submit = true;
+                            }
                         }
                         error_line(kit, &error);
+                        error_line(kit, &warning);
                         kit.ui.add_space(4.0);
                         kit.row(|kit| {
                             if busy {

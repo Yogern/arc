@@ -140,6 +140,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let options = Options::parse(args)?;
     let dir = config::config_dir();
     let mut config = ClientConfig::load(&dir);
+    let portable = config::Portable::detect();
+    let (server_url, server_source) = config::resolve_server_url(
+        options.server.as_deref(),
+        &portable.config.server_url,
+        &config.server_url,
+    );
+    config.server_url = server_url;
 
     match options.command.as_str() {
         "help" | "--help" | "-h" => {
@@ -151,7 +158,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         "status" => {
-            print_status(&dir, &config);
+            print_status(&dir, &config, server_source, &portable);
             Ok(())
         }
         "privacy" => {
@@ -213,6 +220,16 @@ pub fn run(args: &[String]) -> Result<(), String> {
             config.save(&dir)?;
             println!("Устройство зарегистрировано: {}", reply.device_id);
             println!("Токен сохранён в {}", dir.display());
+            if server_source.locked() {
+                println!(
+                    "Адрес сервера задан файлом {} — он главнее сохранённых настроек.",
+                    portable
+                        .path
+                        .as_deref()
+                        .map(|path| path.display().to_string())
+                        .unwrap_or_else(|| config::PORTABLE_FILE_NAME.to_owned())
+                );
+            }
             Ok(())
         }
         "assignments" => {
@@ -369,7 +386,12 @@ fn print_items(title: &str, items: &[CatalogItem]) {
     }
 }
 
-fn print_status(dir: &Path, config: &ClientConfig) {
+fn print_status(
+    dir: &Path,
+    config: &ClientConfig,
+    server_source: config::ServerSource,
+    portable: &config::Portable,
+) {
     let token = secret::load_token(dir).ok().flatten();
     println!("ARC Client {}", crate::VERSION);
     println!("Настройки:  {}", dir.display());
@@ -381,6 +403,13 @@ fn print_status(dir: &Path, config: &ClientConfig) {
             &config.server_url
         }
     );
+    println!("Источник:   {}", server_source.label());
+    if let Some(path) = &portable.path {
+        println!("Файл:       {}", path.display());
+    }
+    if let Some(warning) = &portable.warning {
+        println!("Внимание:   {warning}");
+    }
     println!("Устройство: {}", config.device_name);
     println!(
         "Токен:      {}",
@@ -432,8 +461,12 @@ fn print_help() {
   --server <адрес>           адрес сервера (перекрывает сохранённый)
   --name <имя>               имя устройства при регистрации
   --dest <папка>             папка для загрузки файла
-  --accept-consent           подтвердить согласие при регистрации",
-        crate::VERSION
+  --accept-consent           подтвердить согласие при регистрации
+
+Адрес сервера берётся по убыванию приоритета: из --server, из файла arc-client.json
+рядом с программой, из сохранённых настроек, затем по умолчанию ({default}).",
+        crate::VERSION,
+        default = config::DEFAULT_SERVER_URL
     );
 }
 
