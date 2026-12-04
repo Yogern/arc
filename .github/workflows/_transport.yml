@@ -2,6 +2,8 @@ name: transport
 
 # Временный служебный процесс: доставляет зависимости и сборки в среду без доступа
 # к crates.io и без возможности скачивать артефакты. Не входит в итоговый репозиторий.
+# Запускается push-ом файла _transport/run: его содержимое (vendor | windows | both)
+# выбирает задачи.
 
 on:
   push:
@@ -18,8 +20,30 @@ permissions:
   contents: write
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      job: ${{ steps.read.outputs.job }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 1
+      - id: read
+        run: |
+          job=$(tr -d '[:space:]' < _transport/run 2>/dev/null || true)
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            job='${{ inputs.job }}'
+          fi
+          case "$job" in
+            windows|both|vendor) ;;
+            *) job=vendor ;;
+          esac
+          echo "job=$job" >> "$GITHUB_OUTPUT"
+
   vendor:
-    if: ${{ inputs.job == 'vendor' || inputs.job == 'both' }}
+    needs: plan
+    if: ${{ needs.plan.outputs.job != 'windows' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -57,8 +81,8 @@ jobs:
           git push origin HEAD:refs/heads/${{ github.ref_name }}
 
   windows:
-    if: ${{ inputs.job == 'windows' || inputs.job == 'both' }}
-    needs: vendor
+    needs: [plan, vendor]
+    if: ${{ always() && !cancelled() && (needs.vendor.result == 'success' || needs.vendor.result == 'skipped') && (needs.plan.outputs.job == 'windows' || needs.plan.outputs.job == 'both') }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
