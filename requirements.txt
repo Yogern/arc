@@ -1,0 +1,21 @@
+# Зависимости сервера ARC для хостингов, которые ставят пакеты из requirements.txt
+# (например, Wispbyte). Список совпадает с pyproject.toml; совпадение проверяет
+# tests/test_requirements.py. Для обычной установки используйте `pip install .`.
+fastapi==0.115.6
+uvicorn==0.34.0
+sqlalchemy==2.0.36
+alembic==1.14.0
+pydantic==2.10.4
+pydantic-settings==2.7.0
+jinja2==3.1.5
+python-multipart==0.0.20
+argon2-cffi==23.1.0
+cryptography==44.0.0
+asn1crypto==1.5.1
+httpx==0.28.1
+segno==1.6.1
+olefile==0.47
+pefile==2024.8.26
+defusedxml==0.7.1
+# Драйвер PostgreSQL (дополнение `postgres` в pyproject.toml).
+psycopg[binary]>=3.2,<4

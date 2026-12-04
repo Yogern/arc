@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tarfile
 import tomllib
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -86,18 +87,29 @@ def test_cli_builds_versioned_archives(tmp_path: Path):
     out = tmp_path / f"v{version}"
     full = out / f"arc-v{version}-full.tar.xz"
     server = out / f"arc-v{version}-server.tar.xz"
-    assert full.is_file() and server.is_file()
-    assert not (out / f"arc-v{version}-client.tar.xz").exists()
+    client = out / f"arc-v{version}-client.tar.xz"
+    panel = out / f"arc-v{version}-wispbyte.zip"
+    has_client = (REPO_ROOT / "client").is_dir()
+    assert full.is_file() and server.is_file() and panel.is_file()
+    assert client.is_file() == has_client
     assert full.read_bytes()[:6] == b"\xfd7zXZ\x00"
 
     tracked = _tracked_files()
+    server_files = {name for name in tracked if not name.startswith(("tests/", "client/"))}
     assert _members(full, f"arc-v{version}-full") == tracked
-    assert _members(server, f"arc-v{version}-server") == {
-        name for name in tracked if not name.startswith(("tests/", "client/"))
-    }
+    assert _members(server, f"arc-v{version}-server") == server_files
+    if has_client:
+        assert _members(client, f"arc-v{version}-client") == {
+            name for name in tracked if name.startswith("client/")
+        }
+    with zipfile.ZipFile(panel) as archive:
+        assert set(archive.namelist()) == server_files
 
+    expected = {full.name: _sha256(full), server.name: _sha256(server), panel.name: _sha256(panel)}
+    if has_client:
+        expected[client.name] = _sha256(client)
     sums = dict(reversed(line.split("  ")) for line in (out / "SHA256SUMS.txt").read_text().splitlines())
-    assert sums == {full.name: _sha256(full), server.name: _sha256(server)}
+    assert sums == expected
 
     commit = subprocess.run(
         ["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"],
@@ -108,11 +120,40 @@ def test_cli_builds_versioned_archives(tmp_path: Path):
     notes = (out / "RELEASE.txt").read_text(encoding="utf-8")
     assert f"ARC v{version}" in notes
     assert commit in notes
-    assert "не собран" in notes
+    assert panel.name in notes
+    assert ("не собран" in notes) is (not has_client)
 
     again = subprocess.run(command, cwd=REPO_ROOT, capture_output=True, text=True)
     assert again.returncode == 2
     assert "уже собрана" in again.stderr
+
+
+def test_windows_client_is_copied_only_with_a_real_pe_file(tmp_path: Path):
+    version = release.read_version(REPO_ROOT)
+    fake = tmp_path / "arc-client.exe"
+    fake.write_bytes(b"\x7fELF not a windows binary")
+    out = tmp_path / "out"
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPT), "--out", str(out), "--parts", "server", "--exe", str(fake)],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 2
+    assert "MZ" in proc.stderr
+    assert not (out / f"v{version}" / "arc-client.exe").exists()
+
+    fake.write_bytes(b"MZ" + b"\x00" * 64)
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPT), "--out", str(out), "--parts", "server", "--exe", str(fake)],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, proc.stderr
+    copied = out / f"v{version}" / "arc-client.exe"
+    assert copied.read_bytes() == fake.read_bytes()
+    assert f"{_sha256(copied)}  arc-client.exe" in (out / f"v{version}" / "SHA256SUMS.txt").read_text()
 
 
 def test_client_part_is_not_faked(tmp_path: Path):

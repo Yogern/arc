@@ -13,6 +13,7 @@
     python scripts/package_release.py                  # full + server (+ client, если он есть)
     python scripts/package_release.py --parts full     # только полный архив
     python scripts/package_release.py --out /tmp/out   # другая папка для сборки
+    python scripts/package_release.py --exe /path/arc-client.exe  # добавить сборку Windows-клиента
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ import sys
 import tarfile
 import time
 import tomllib
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -37,6 +39,8 @@ PART_TITLES = {
     "full": "весь проект: сервер, документация, тесты, миграции",
     "server": "серверная часть: всё для запуска, без tests/",
     "client": "клиентская часть: Windows-клиент (client/)",
+    "wispbyte": "серверная часть в ZIP для файлового менеджера панели: файлы в корне архива",
+    "exe": "собранный клиент для Windows (x86_64, без цифровой подписи)",
 }
 PART_SHORT = {
     "full": "весь проект",
@@ -228,6 +232,55 @@ def write_archive(root: Path, out_path: Path, rel_paths: list[str], prefix: str,
             tar.addfile(info, io.BytesIO(data))
 
 
+def write_zip(root: Path, out_path: Path, rel_paths: list[str], mtime: int) -> None:
+    """ZIP без общей папки: файлы лежат в корне архива.
+
+    Файловые менеджеры хостингов (Pterodactyl и подобные) распаковывают ZIP
+    в текущий каталог сервера и не работают с tar.xz.
+    """
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    stamp = time.gmtime(mtime)[:6]
+    with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+        for rel in sorted(rel_paths):
+            source = root / rel
+            info = zipfile.ZipInfo(rel, date_time=stamp)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = (0o755 if os.access(source, os.X_OK) else 0o644) << 16
+            archive.writestr(info, source.read_bytes())
+
+
+def build_wispbyte_zip(root: Path, out_dir: Path, version: str, rel_paths: list[str], mtime: int) -> Archive:
+    name = f"arc-v{version}-wispbyte.zip"
+    path = out_dir / name
+    write_zip(root, path, rel_paths, mtime)
+    return Archive(
+        part="wispbyte",
+        name=name,
+        path=path,
+        files=len(rel_paths),
+        size=path.stat().st_size,
+        sha256=sha256_file(path),
+    )
+
+
+def copy_windows_client(source: Path, out_dir: Path) -> Archive:
+    """Скопировать собранный ``arc-client.exe`` в папку версии."""
+    data = source.read_bytes()
+    if data[:2] != b"MZ":
+        raise SystemExit(f"{source} не является исполняемым файлом Windows (нет сигнатуры MZ)")
+    name = "arc-client.exe"
+    path = out_dir / name
+    path.write_bytes(data)
+    return Archive(
+        part="exe",
+        name=name,
+        path=path,
+        files=1,
+        size=len(data),
+        sha256=hashlib.sha256(data).hexdigest(),
+    )
+
+
 def build_part(
     root: Path, out_dir: Path, version: str, part: str, rel_paths: list[str], mtime: int
 ) -> Archive:
@@ -259,7 +312,9 @@ def release_notes(version: str, commit: str | None, built: list[Archive], skippe
         lines.append(f"  arc-v{version}-{part}.tar.xz — не собран: {PART_SHORT[part]} отсутствует в проекте")
     lines += [
         "",
-        "Формат: tar + xz (LZMA2, пресет 9e, lc=4, pb=0) — максимальное сжатие.",
+        "Формат: tar + xz (LZMA2, пресет 9e, lc=4, pb=0) — максимальное сжатие;",
+        f"ZIP — только {f'arc-v{version}-wispbyte.zip'} (для загрузки через панель).",
+        "arc-client.exe собран без цифровой подписи: Windows SmartScreen может показать предупреждение.",
         "",
         "Как распаковать:",
         f"  Windows 10/11: tar -xf arc-v{version}-full.tar.xz   (PowerShell или cmd)",
@@ -275,7 +330,7 @@ def release_notes(version: str, commit: str | None, built: list[Archive], skippe
 
 
 def build_release(
-    root: Path, out_root: Path, parts: list[str], version: str
+    root: Path, out_root: Path, parts: list[str], version: str, exe: Path | None = None
 ) -> tuple[list[Archive], list[str]]:
     """Собрать архивы версии. Возвращает (собранные архивы, пропущенные части)."""
     out_dir = out_root / f"v{version}"
@@ -289,13 +344,20 @@ def build_release(
     mtime = git_commit_time(root) or int(time.time())
     built: list[Archive] = []
     skipped: list[str] = []
+    server_paths: list[str] = []
     for part in parts:
         rel_paths = select_files(paths, part)
         if not rel_paths:
             skipped.append(part)
             continue
         built.append(build_part(root, out_dir, version, part, rel_paths, mtime))
+        if part == "server":
+            server_paths = rel_paths
     out_dir.mkdir(parents=True, exist_ok=True)
+    if server_paths:
+        built.append(build_wispbyte_zip(root, out_dir, version, server_paths, mtime))
+    if exe is not None:
+        built.append(copy_windows_client(exe, out_dir))
     (out_dir / "SHA256SUMS.txt").write_text(
         "".join(f"{item.sha256}  {item.name}\n" for item in built), encoding="utf-8"
     )
@@ -318,6 +380,11 @@ def main(argv: list[str] | None = None) -> int:
         help="части через запятую: full, server, client (по умолчанию все)",
     )
     parser.add_argument("--version", help="версия вместо значения из pyproject.toml")
+    parser.add_argument(
+        "--exe",
+        type=Path,
+        help="путь к собранному arc-client.exe: файл попадёт в папку версии и в SHA256SUMS.txt",
+    )
     args = parser.parse_args(argv)
 
     parts = [p.strip() for p in args.parts.split(",") if p.strip()]
@@ -328,7 +395,10 @@ def main(argv: list[str] | None = None) -> int:
     version = args.version or read_version(ROOT)
     explicit = args.parts != ",".join(PARTS)
     try:
-        built, skipped = build_release(ROOT, args.out.resolve(), parts, version)
+        exe = args.exe.resolve() if args.exe else None
+        if exe is not None and not exe.is_file():
+            raise SystemExit(f"файл {exe} не найден")
+        built, skipped = build_release(ROOT, args.out.resolve(), parts, version, exe)
     except SystemExit as exc:
         if exc.code and not isinstance(exc.code, int):
             print(str(exc), file=sys.stderr)
