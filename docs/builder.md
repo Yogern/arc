@@ -192,7 +192,9 @@ python start.py
 
 - время — `ARC_BUILDER_SCRIPT_TIMEOUT`, память — `ARC_BUILDER_SCRIPT_MEMORY_MB`, размер
   файла — `ARC_BUILDER_MAX_RESULT_MB` (`resource`);
-- запрещены процессы, сеть, `ctypes`, смена прав и системный журнал (`sys.addaudithook`);
+- запрещены процессы, сеть, загрузка библиотек через `ctypes`, смена прав и системный журнал
+  (`sys.addaudithook`); сам импорт `ctypes` на Python 3.13+ не блокируется, но вызвать
+  `ctypes.CDLL` или `dlsym` сценарий не может;
 - запись — только в каталоги задания, чтение — из них и системных путей Python.
 
 Переменные окружения сценария:

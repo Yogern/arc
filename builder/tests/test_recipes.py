@@ -270,7 +270,7 @@ def test_script_can_use_job_directories_only(tmp_path: Path) -> None:
     [
         ("import subprocess\nsubprocess.run(['/bin/true'])\n", "операция запрещена"),
         ("import socket\nsocket.socket()\n", "операция запрещена"),
-        ("import ctypes\n", "операция запрещена"),
+        ("import ctypes\nctypes.CDLL(None)\n", "операция запрещена"),
         ("open('/tmp/arc-builder-escape.txt', 'w').write('x')\n", "запись запрещена"),
         ("os.listdir('/home')\n", "чтение запрещена"),
         ("print('ошибка компиляции')\nsys.exit(2)\n", "кодом 2"),
