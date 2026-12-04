@@ -1,0 +1,76 @@
+name: ci
+
+# Проверки сервера и Windows-клиента. Запускаются при push в main и рабочие ветки
+# и при открытии pull request. Изменения только документации и служебного
+# транспорта проверки не запускают.
+
+on:
+  push:
+    branches: [main, 'arena/**']
+    paths-ignore:
+      - '_transport/**'
+      - 'docs/**'
+      - '**.md'
+  pull_request:
+    paths-ignore:
+      - '_transport/**'
+      - 'docs/**'
+      - '**.md'
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    name: Сервер (Python)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Зависимости
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+      - name: ruff check
+        run: ruff check arc arcverify tests scripts deploy
+      - name: ruff format
+        run: ruff format --check arc arcverify tests scripts deploy
+      - name: pytest
+        run: python -m pytest -q
+      - name: Схема БД
+        run: |
+          alembic upgrade head
+          alembic check
+
+  client:
+    name: Клиент (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: rustfmt
+        shell: pwsh
+        run: |
+          cd client
+          cargo fmt --check
+      - name: clippy
+        shell: pwsh
+        run: |
+          cd client
+          cargo clippy --all-targets -- -D warnings
+      - name: Тесты
+        shell: pwsh
+        run: |
+          cd client
+          cargo test --lib
+      - name: Сборка
+        shell: pwsh
+        run: |
+          cd client
+          cargo build --release

@@ -80,10 +80,10 @@ fn unprotect(blob: &[u8]) -> Result<Vec<u8>, String> {
 mod dpapi {
     use std::ptr;
 
+    use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Cryptography::{
         CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
     };
-    use windows_sys::Win32::Foundation::LocalFree;
 
     /// Шифрует данные ключом текущего пользователя Windows (DPAPI).
     pub fn protect(data: &[u8]) -> Result<Vec<u8>, String> {

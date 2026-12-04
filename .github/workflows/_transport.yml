@@ -40,6 +40,47 @@ jobs:
             *) job=vendor ;;
           esac
           echo "job=$job" >> "$GITHUB_OUTPUT"
+      - name: Report
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "job=${{ steps.read.outputs.job }}" > /tmp/report.txt
+          gh api -X POST "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" -F body=@/tmp/report.txt || true
+
+  server:
+    needs: plan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Server gates
+        run: |
+          {
+            python -m pip install --upgrade pip
+            pip install -e ".[dev]"
+            echo "=== ruff check ==="
+            ruff check arc arcverify tests scripts deploy
+            echo "=== ruff format ==="
+            ruff format --check arc arcverify tests scripts deploy
+            echo "=== pytest ==="
+            python -m pytest -q
+            echo "=== alembic ==="
+            alembic upgrade head
+            alembic check
+          } 2>&1 | tee /tmp/server.log
+      - name: Report
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tail -c 60000 /tmp/server.log > /tmp/report.txt || true
+          gh api -X POST "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" -F body=@/tmp/report.txt || true
 
   vendor:
     needs: plan
@@ -90,11 +131,19 @@ jobs:
           ref: ${{ github.ref_name }}
           fetch-depth: 1
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
       - name: Build
         shell: pwsh
         run: |
           cd client
-          cargo build --release 2>&1 | Tee-Object -FilePath "$env:TEMP\build.log"
+          cargo fmt --check 2>&1 | Tee-Object -FilePath "$env:TEMP\build.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo clippy --all-targets -- -D warnings 2>&1 | Tee-Object -FilePath "$env:TEMP\build.log" -Append
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --lib 2>&1 | Tee-Object -FilePath "$env:TEMP\build.log" -Append
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release 2>&1 | Tee-Object -FilePath "$env:TEMP\build.log" -Append
       - name: Report
         if: always()
         shell: pwsh
@@ -102,7 +151,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           Get-Content "$env:TEMP\build.log" -Tail 400 | Out-File -Encoding utf8 "$env:TEMP\report.txt"
-          gh api -X POST "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" -F body=@"$env:TEMP\report.txt" || $true
+          gh api -X POST "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" -F body=@$env:TEMP\report.txt || $true
       - name: Commit binary
         shell: pwsh
         run: |
