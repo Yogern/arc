@@ -52,6 +52,19 @@ REQUIRED_MODULES = (
     ("olefile", "olefile"),
     ("pefile", "pefile"),
     ("defusedxml", "defusedxml"),
+    # Транзитивные: без них импорт сервера падает с непонятным сообщением.
+    ("opentelemetry", "opentelemetry-api"),
+    ("anyio", "anyio"),
+    ("h11", "h11"),
+    ("click", "click"),
+    ("markupsafe", "MarkupSafe"),
+    ("mako", "Mako"),
+    ("pydantic_core", "pydantic-core"),
+    ("cffi", "cffi"),
+    ("typing_extensions", "typing-extensions"),
+    ("certifi", "certifi"),
+    ("httpcore", "httpcore"),
+    ("idna", "idna"),
 )
 
 
@@ -107,14 +120,40 @@ def check_dependencies(root: Path) -> None:
             "Установите их командой `pip install -r requirements.txt` "
             "(на панели Wispbyte — Startup → Additional Python Packages или REQUIREMENTS_FILE)"
         )
+    mismatched = []
     for name, wanted in _pinned_versions(root / "requirements.txt").items():
         try:
             installed = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
             continue
         if installed != wanted:
-            say(f"внимание: установлен {name} {installed}, а в requirements.txt указан {wanted}")
-            say("перезапустите сервер, чтобы панель переустановила зависимости")
+            mismatched.append(f"{name} {installed} (в requirements.txt {wanted})")
+    if mismatched:
+        say("внимание: версии зависимостей не совпадают с requirements.txt: " + ", ".join(mismatched))
+        say("перезапустите сервер, чтобы панель переустановила зависимости")
+    _check_opentelemetry()
+
+
+def _version_tuple(version: str) -> tuple[int, ...]:
+    parts = []
+    for chunk in version.split(".")[:2]:
+        digits = "".join(char for char in chunk if char.isdigit())
+        parts.append(int(digits) if digits else 0)
+    return tuple(parts)
+
+
+def _check_opentelemetry() -> None:
+    """FastAPI 0.165.1 не работает с opentelemetry-api 1.46+: каждая страница отдаёт 500."""
+    try:
+        installed = importlib.metadata.version("opentelemetry-api")
+    except importlib.metadata.PackageNotFoundError:
+        return
+    if _version_tuple(installed) >= (1, 46):
+        raise fail(
+            f"установлен opentelemetry-api {installed}, с которым FastAPI не работает: все страницы "
+            "отдают 500. Нужен opentelemetry-api 1.45.x из requirements.txt — выполните "
+            "`pip install -r requirements.txt` (на панели Wispbyte — перезапуск с REQUIREMENTS_FILE)"
+        )
 
 
 def report_disk(root: Path) -> None:
