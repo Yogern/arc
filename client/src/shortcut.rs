@@ -177,7 +177,9 @@ fn windows_link(
     let description_w = wide(OsStr::new(description));
     let arguments_w = arguments.map(|value| wide(OsStr::new(value)));
 
-    let fail = |what: &str| move |err: windows::core::Error| format!("Не удалось {what}: {err}");
+    fn fail(what: &str, err: windows::core::Error) -> String {
+        format!("Не удалось {what}: {err}")
+    }
 
     unsafe {
         let initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
@@ -187,25 +189,27 @@ fn windows_link(
                 None::<&windows::core::IUnknown>,
                 CLSCTX_INPROC_SERVER,
             )
-            .map_err(fail("создать ярлык"))?;
+            .map_err(|err| fail("создать ярлык", err))?;
             shell
                 .SetPath(PCWSTR(target_w.as_ptr()))
-                .map_err(fail("указать программу ярлыка"))?;
+                .map_err(|err| fail("указать программу ярлыка", err))?;
             shell
                 .SetWorkingDirectory(PCWSTR(dir_w.as_ptr()))
-                .map_err(fail("указать рабочую папку"))?;
+                .map_err(|err| fail("указать рабочую папку", err))?;
             shell
                 .SetDescription(PCWSTR(description_w.as_ptr()))
-                .map_err(fail("задать описание ярлыка"))?;
+                .map_err(|err| fail("задать описание ярлыка", err))?;
             if let Some(arguments) = arguments_w.as_ref() {
                 shell
                     .SetArguments(PCWSTR(arguments.as_ptr()))
-                    .map_err(fail("задать параметры запуска"))?;
+                    .map_err(|err| fail("задать параметры запуска", err))?;
             }
-            let persist: IPersistFile = shell.cast().map_err(fail("подготовить сохранение"))?;
+            let persist: IPersistFile = shell
+                .cast()
+                .map_err(|err| fail("подготовить сохранение", err))?;
             persist
                 .Save(PCWSTR(link_w.as_ptr()), TRUE)
-                .map_err(fail("сохранить ярлык"))?;
+                .map_err(|err| fail("сохранить ярлык", err))?;
             Ok(())
         })();
         if initialized {
